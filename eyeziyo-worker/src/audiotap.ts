@@ -21,8 +21,8 @@
 //   AUDIOTAP_BASE_URL        (var)    — public base URL of the audiotap API, e.g.
 //                                       "https://audiotap.example.uz/api". Payload
 //                                       download_url hosts of "localhost" are rewritten
-//                                       to this base; any other host must equal it
-//                                       (SSRF guard).
+//                                       to this base. Public https URLs are used as is;
+//                                       internal hosts are rejected (SSRF guard).
 //   AUDIOTAP_WEBHOOK_SECRET  (secret) — REQUIRED. Shared secret registered on the
 //                                       audiotap webhook target. Webhook-Signature =
 //                                       "v1,<base64 HMAC-SHA256>" over
@@ -129,20 +129,31 @@ async function verifySignature(
 
 // ── Download URL resolution (SSRF guard) ──
 /**
- * Payloads carry "http://localhost/api/recordings/..." — rewrite that origin to
- * AUDIOTAP_BASE_URL. Any other host must already equal the configured base
- * origin; otherwise the URL is rejected so a forged event can't make the
- * Worker fetch arbitrary addresses.
+ * Payloads may carry "http://localhost/api/recordings/..." — that origin is
+ * rewritten to AUDIOTAP_BASE_URL (required in that case). A public https
+ * download_url is used as is (AUDIOTAP_BASE_URL not needed). Internal/private
+ * hosts are never fetched unless they equal the configured base, so an event
+ * can't point the Worker at metadata/LAN addresses.
  */
+function isInternalHost(h: string): boolean {
+  return /^(localhost|0\.0\.0\.0|\[::1?\]|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)
+    || h.endsWith(".local") || h.endsWith(".internal");
+}
+
 function resolveDownloadUrl(rawUrl: string, baseUrl?: string): string | null {
-  if (!rawUrl || !baseUrl) return null;
+  if (!rawUrl) return null;
   try {
     const u = new URL(rawUrl);
-    const base = new URL(baseUrl);
-    if (base.protocol !== "https:" && !/^(localhost|127\.0\.0\.1)$/.test(base.hostname)) return null;
-    const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname);
-    if (!isLocal && u.origin !== base.origin) return null;
-    if (!isLocal) return u.toString();
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    const base = baseUrl ? new URL(baseUrl) : null;
+    const isLocal = isInternalHost(u.hostname);
+
+    // Already pointing at the configured base (any scheme the operator chose) — use as is.
+    if (base && u.origin === base.origin) return u.toString();
+    // Public https URL (events are HMAC-verified): use as is, no base needed.
+    if (!isLocal && u.protocol === "https:") return u.toString();
+    // Internal host ("http://localhost/api/...") — only fixable by rewriting to the base.
+    if (!isLocal || !base) return null;
     const basePath = base.pathname.replace(/\/$/, "");
     let path = u.pathname;
     if (basePath.endsWith("/api") && path.startsWith("/api/")) path = path.slice(4);
