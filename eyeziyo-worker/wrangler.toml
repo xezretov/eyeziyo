@@ -7,7 +7,19 @@ GEMINI_MODEL = "gemini-flash-lite-latest"
 # HEMIS integration base URL (no trailing slash). Per-university HEMIS instance.
 HEMIS_BASE_URL = "https://student.atmu.uz/rest"
 
+# Audiotap (AES67 audio capture) webhook integration — see src/audiotap.ts.
+# AUDIOTAP_BASE_URL: audiotap serverining PUBLIC manzili, oxirida slash yo'q
+# (masalan "https://audiotap.example.uz/api"). Webhook payloadidagi
+# "http://localhost/api/..." download_url shu manzilga almashtiriladi.
+# TODO: mijozdan audiotap serverning tashqi manzilini olib to'ldiring.
+AUDIOTAP_BASE_URL = ""
+# Faqat shu profildagi artifact yuklab olinadi ("speech" = kichik opus); "original" (flac, GB) o'tkazib yuboriladi.
+TARGET_PROFILE = "speech"
+# Shu hajmdan katta fayl Worker xotirasiga sig'maydi (limit 128MB).
+MAX_INGEST_MB = "90"
+
 # Secrets — set via `wrangler secret put <NAME>`
+#   wrangler secret put AUDIOTAP_WEBHOOK_SECRET  (audiotap webhook target'dagi secret bilan bir xil; MAJBURIY)
 #   wrangler secret put GEMINI_API_KEY
 #   wrangler secret put JWT_SECRET   (use a long random value, e.g. `openssl rand -hex 32`)
 #   wrangler secret put HEMIS_API_TOKEN   (HEMIS Backend API bearer token — /v1/data/*)
@@ -18,6 +30,14 @@ HEMIS_BASE_URL = "https://student.atmu.uz/rest"
 binding = "DB"
 database_name = "eyeziyo-db"
 database_id = "f7a495fb-ae88-43e4-9dc7-09038a9b7c7e"
+
+[[r2_buckets]]
+binding = "AUDIO_BUCKET"
+bucket_name = "eyeziyo-audio"
+
+# Audiotap yuklab olishlarini qayta urinish (har 5 daqiqada)
+[triggers]
+crons = ["*/5 * * * *"]
 
 [[durable_objects.bindings]]
 name = "RECORDING_SESSION"

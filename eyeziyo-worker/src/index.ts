@@ -49,6 +49,10 @@ import {
 } from "./admin-eval";
 import { handleAiAsk, handleAiTts, handleAiStt } from "./ai-assistant";
 import { hemisConfigured, ssoConfigured, HemisError } from "./hemis-client";
+import {
+  handleAudiotapWebhook, handleAudiotapList, handleAudiotapAudio, handleAudiotapRetry,
+  processPendingAudiotap,
+} from "./audiotap";
 import { runSync, SyncScope } from "./hemis-sync";
 import { resolveSsoUser } from "./hemis-sso";
 
@@ -64,6 +68,12 @@ interface Env {
   HEMIS_BASE_URL?: string;
   HEMIS_API_TOKEN?: string;
   HEMIS_SSO_SECRET?: string;
+  // Audiotap integration (optional). Audio artifacts are stored in R2.
+  AUDIO_BUCKET?: R2Bucket;
+  AUDIOTAP_BASE_URL?: string;
+  AUDIOTAP_WEBHOOK_SECRET?: string;
+  TARGET_PROFILE?: string;
+  MAX_INGEST_MB?: string;
 }
 
 // ── CORS ──
@@ -148,7 +158,9 @@ async function getUser(request: Request, env: Env): Promise<any | null> {
   if (!auth?.startsWith("Bearer ")) return null;
   const token = auth.slice(7);
   const payload = await verifyJWT(token, env.JWT_SECRET);
-  if (!payload?.sub) return null;
+  // Only access tokens authenticate API calls — a (7-day) refresh token must
+  // never be usable as a bearer token, otherwise rotation/replay detection is moot.
+  if (!payload?.sub || payload.type !== "access") return null;
 
   const row = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(payload.sub).first();
   return row || null;
@@ -200,7 +212,7 @@ async function getEffectiveGroups(user: any, env: Env): Promise<string[]> {
 }
 
 // ── Route handler ──
-async function handleRequest(request: Request, env: Env): Promise<Response> {
+async function handleRequest(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
@@ -253,6 +265,30 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
           course_type: user.course_type,
           institution_id: user.institution_id || null,
         });
+      }
+
+      // ── Audiotap webhook (machine-to-machine; HMAC-verified, no user auth) ──
+      if (path === "/api/webhooks/audiotap" && method === "POST") {
+        return handleAudiotapWebhook(request, env, ctx);
+      }
+
+      // ── Admin: audiotap recordings ──
+      if (path === "/api/admin/audiotap/recordings" && method === "GET") {
+        const [, aerr] = await requireAdmin(request, env);
+        if (aerr) return aerr;
+        return handleAudiotapList(request, env);
+      }
+      const audiotapAudioMatch = path.match(/^\/api\/admin\/audiotap\/recordings\/(\d+)\/audio$/);
+      if (audiotapAudioMatch && method === "GET") {
+        const [, aerr] = await requireAdmin(request, env);
+        if (aerr) return aerr;
+        return handleAudiotapAudio(request, env, parseInt(audiotapAudioMatch[1]));
+      }
+      const audiotapRetryMatch = path.match(/^\/api\/admin\/audiotap\/recordings\/(\d+)\/retry$/);
+      if (audiotapRetryMatch && method === "POST") {
+        const [, aerr] = await requireAdmin(request, env);
+        if (aerr) return aerr;
+        return handleAudiotapRetry(env, ctx, parseInt(audiotapRetryMatch[1]));
       }
 
       // ── Lessons ──
@@ -639,12 +675,19 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const response = await handleRequest(request, env);
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const response = await handleRequest(request, env, ctx);
     // WebSocket upgrade responses (101) cannot be wrapped — they carry the
     // webSocket pair and any rebuilt Response would lose it.
     if (response.status === 101) return response;
     return withCors(response, request);
+  },
+
+  // Cron (every 5 min): retry audiotap downloads that haven't completed.
+  async scheduled(_evt: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      processPendingAudiotap(env).catch((e) => console.error("Audiotap cron xatosi:", e?.message || e))
+    );
   },
 };
 

@@ -59,7 +59,9 @@ export async function resolveSsoUser(env: SsoEnv, token: string): Promise<any> {
 
   if (!user && student.pinfl) {
     user = await env.DB.prepare(
-      "SELECT * FROM users WHERE pinfl = ? LIMIT 1"
+      // role = 'student': never bind an SSO student session to a teacher/admin row
+      // that happens to share a PINFL (would be an account takeover).
+      "SELECT * FROM users WHERE role = 'student' AND pinfl = ? LIMIT 1"
     ).bind(student.pinfl).first<any>();
   }
 
