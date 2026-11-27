@@ -633,6 +633,27 @@ async function handleRequest(request: Request, env: Env, ctx: ExecutionContext):
         return handleHemisSync(request, admin, env);
       }
 
+      // Admin diagnostics: read-only passthrough to HEMIS GET /v1/data/<entity>.
+      // e.g. /api/admin/hemis/probe?path=v1/data/schedule-list&limit=2&_auditorium=188
+      if (path === "/api/admin/hemis/probe" && method === "GET") {
+        const [admin, aerr] = await requireAdmin(request, env);
+        if (aerr) return aerr;
+        if (!hemisConfigured(env)) return json({ detail: "HEMIS_API_TOKEN sozlanmagan" }, 503);
+        const rl = await checkRateLimit(env.DB, `hemis-probe:${admin.id}`, 30, 60);
+        if (!rl.allowed) return rateLimitResponse(rl.retryAfter);
+        const hp = (url.searchParams.get("path") || "").replace(/^\/+/, "");
+        if (!/^v1\/data\/[a-z0-9-]+$/.test(hp)) return json({ detail: "Faqat v1/data/<nom> ruxsat etilgan" }, 400);
+        const target = new URL(`${(env.HEMIS_BASE_URL || "").replace(/\/+$/, "")}/${hp}`);
+        for (const [k, v] of url.searchParams) if (k !== "path") target.searchParams.set(k, v);
+        if (!target.searchParams.has("limit")) target.searchParams.set("limit", "5");
+        const r = await fetch(target.toString(), {
+          headers: { Authorization: `Bearer ${env.HEMIS_API_TOKEN}`, Accept: "application/json" },
+        });
+        return new Response(await r.text(), {
+          status: r.status, headers: { "content-type": "application/json" },
+        });
+      }
+
       // ── WebSocket (Durable Object) ──
       if (path === "/ws/transcribe") {
         // Authenticate the WS upgrade. Prefer the Authorization header — the
