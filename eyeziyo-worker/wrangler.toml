@@ -12,7 +12,7 @@ HEMIS_BASE_URL = "https://student.atmu.uz/rest"
 # (masalan "https://audiotap.example.uz/api"). Webhook payloadidagi
 # "http://localhost/api/..." download_url shu manzilga almashtiriladi.
 # TODO: mijozdan audiotap serverning tashqi manzilini olib to'ldiring.
-AUDIOTAP_BASE_URL = ""
+AUDIOTAP_BASE_URL = "https://ipu-server.taila38ca0.ts.net/api"
 # Faqat shu profildagi artifact yuklab olinadi ("speech" = kichik opus); "original" (flac, GB) o'tkazib yuboriladi.
 TARGET_PROFILE = "speech"
 # Shu hajmdan katta fayl Worker xotirasiga sig'maydi (limit 128MB).
