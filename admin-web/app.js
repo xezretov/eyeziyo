@@ -185,6 +185,7 @@ function route(view, params) {
   else if (view === "group") renderGroup(params.id);
   else if (view === "subjects") renderSubjects();
   else if (view === "auditoriums") renderAuditoriums();
+  else if (view === "recordings") renderRecordings();
   else if (view === "evals") renderEvalQuestions();
   else if (view === "settings") renderSettings();
   else if (view && view.startsWith("hier:")) renderHierarchy(view.split(":")[1]);
@@ -411,6 +412,7 @@ function buildNavItems() {
     { key: "groups", label: cfg.groupLabel === "Bo'lim" ? "Bo'limlar" : "Guruhlar", icon: I.groups },
     ...(cfg.hasSubjects ? [{ key: "subjects", label: "Fanlar", icon: I.subjects }] : []),
     ...(AppState.institution?.type === "university" ? [{ key: "auditoriums", label: "Xonalar", icon: I.room }] : []),
+    { key: "recordings", label: "Audio yozuvlar", icon: I.room },
     { key: "evals", label: "Baholash savollari", icon: I.star },
     { section: "Odamlar" },
     { key: "teachers", label: "O'qituvchilar", icon: I.teachers },
@@ -1595,6 +1597,125 @@ async function renderSubjects() {
 // ═══════════════════════════════════════════════════════════════
 // AUDITORIUMS (HEMIS rooms — read-only reference)
 // ═══════════════════════════════════════════════════════════════
+const RecordingsState = { status: "", q: "" };
+
+function fmtBytesAT(n) {
+  n = Number(n) || 0;
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+  if (n >= 1024) return Math.round(n / 1024) + " KB";
+  return n + " B";
+}
+function fmtDurAT(sec) {
+  sec = Math.round(Number(sec) || 0);
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), r = sec % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(r).padStart(2, "0");
+}
+
+async function renderRecordings() {
+  setBreadcrumbs([{ label: "Dashboard", route: "dashboard" }, { label: "Audio yozuvlar" }]);
+  setMain(`
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Audio yozuvlar</h1>
+        <div class="page-subtitle">Audiotap'dan webhook orqali kelgan yozuvlar</div>
+      </div>
+      <div class="page-actions">
+        <button class="btn-secondary btn-sm" id="rec-refresh">${I.refresh} Yangilash</button>
+      </div>
+    </div>
+    <div id="rec-body">${skeletonBlock(300)}</div>
+  `);
+  document.getElementById("rec-refresh").addEventListener("click", () => renderRecordings());
+
+  const statusTag = (st) => {
+    const c = { stored: "var(--success)", failed: "var(--danger)", skipped: "var(--text-faint)" }[st] || "var(--warning, #b7791f)";
+    const l = { stored: "Saqlangan", failed: "Xato", skipped: "O'tkazilgan", received: "Qabul qilindi", downloading: "Yuklanmoqda" }[st] || st;
+    return `<span class="tag" style="color:${c}">${escapeHtml(l)}</span>`;
+  };
+
+  try {
+    const qs = new URLSearchParams({ limit: "200" });
+    if (RecordingsState.status) qs.set("status", RecordingsState.status);
+    const items = await api("/api/admin/audiotap/recordings?" + qs.toString());
+    const q = RecordingsState.q.toLowerCase();
+    const filtered = q
+      ? items.filter(x => (x.source_name || "").toLowerCase().includes(q) || (x.recording_id || "").toLowerCase().includes(q))
+      : items;
+
+    document.getElementById("rec-body").innerHTML = `
+      <div class="filters-bar">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input type="text" id="rec-search" placeholder="Xona yoki yozuv ID..." value="${escapeAttr(RecordingsState.q)}">
+        </div>
+        <select id="rec-status">
+          ${[["", "Hammasi"], ["stored", "Saqlangan"], ["failed", "Xato"], ["received", "Qabul qilindi"], ["downloading", "Yuklanmoqda"], ["skipped", "O'tkazilgan"]]
+            .map(([v, l]) => `<option value="${v}" ${RecordingsState.status === v ? "selected" : ""}>${l}</option>`).join("")}
+        </select>
+        <div class="spacer"></div>
+        <span class="tag">Jami: ${filtered.length}</span>
+      </div>
+      ${filtered.length === 0 ? emptyStateHtml("Yozuvlar topilmadi", "Audiotap webhook yuborganda yozuvlar shu yerda ko'rinadi.") : `
+        <div class="card" style="padding:0;overflow:hidden">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr>
+                <th>Xona</th><th>Boshlangan</th><th class="num">Davomiyligi</th>
+                <th class="num">Hajmi</th><th>Holati</th><th>Audio</th>
+              </tr></thead>
+              <tbody>
+                ${filtered.map(r => `
+                  <tr>
+                    <td><strong>${escapeHtml(r.source_name || "—")}</strong>
+                      <div style="font-size:11px;color:var(--text-faint)">${escapeHtml((r.recording_id || "").slice(0, 8))} · ${escapeHtml(r.profile || "")}</div></td>
+                    <td>${escapeHtml((r.started_at || r.created_at || "").replace("T", " ").slice(0, 16))}</td>
+                    <td class="num">${r.duration_seconds ? fmtDurAT(r.duration_seconds) : "—"}</td>
+                    <td class="num">${fmtBytesAT(r.size_bytes)}</td>
+                    <td>${statusTag(r.status)}${r.error ? `<div style="font-size:11px;color:var(--danger)" title="${escapeAttr(r.error)}">${escapeHtml(r.error.slice(0, 50))}</div>` : ""}</td>
+                    <td>
+                      ${r.status === "stored" ? `<button class="btn-secondary btn-sm" data-play="${r.id}">▶ Tinglash</button>` : ""}
+                      ${r.status === "failed" ? `<button class="btn-secondary btn-sm" data-retry="${r.id}">Qayta urinish</button>` : ""}
+                      <div data-slot="${r.id}"></div>
+                    </td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `}
+    `;
+
+    document.getElementById("rec-search").addEventListener("input", debounce((e) => { RecordingsState.q = e.target.value; renderRecordings(); }, 250));
+    document.getElementById("rec-status").addEventListener("change", (e) => { RecordingsState.status = e.target.value; renderRecordings(); });
+
+    document.querySelectorAll("[data-play]").forEach(btn => btn.addEventListener("click", async () => {
+      const id = btn.dataset.play;
+      const slot = document.querySelector(`[data-slot="${id}"]`);
+      btn.disabled = true; btn.textContent = "Yuklanmoqda...";
+      try {
+        const res = await fetch(API + `/api/admin/audiotap/recordings/${id}/audio`, { headers: { Authorization: `Bearer ${Auth.token}` } });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const url = URL.createObjectURL(await res.blob());
+        slot.innerHTML = `<audio controls autoplay src="${url}" style="width:220px;margin-top:6px"></audio>`;
+        btn.remove();
+      } catch (e) {
+        toast("Audioni yuklab bo'lmadi: " + e.message, "error");
+        btn.disabled = false; btn.textContent = "▶ Tinglash";
+      }
+    }));
+    document.querySelectorAll("[data-retry]").forEach(btn => btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await api(`/api/admin/audiotap/recordings/${btn.dataset.retry}/retry`, { method: "POST" });
+        toast("Qayta urinish boshlandi", "success");
+        setTimeout(() => renderRecordings(), 1500);
+      } catch (e) { toast(e.message, "error"); btn.disabled = false; }
+    }));
+  } catch (err) {
+    document.getElementById("rec-body").innerHTML = emptyStateHtml("Yuklab bo'lmadi", err.message);
+  }
+}
+
 async function renderAuditoriums() {
   setBreadcrumbs([{ label: "Dashboard", route: "dashboard" }, { label: "Xonalar" }]);
   setMain(`
