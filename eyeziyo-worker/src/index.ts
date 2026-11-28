@@ -56,7 +56,8 @@ import {
 import { runSync, SyncScope } from "./hemis-sync";
 import { matchPendingRecordings } from "./schedule-match";
 import { handleAnalyzeRecording, processAnalyses } from "./analyze";
-import { handleDaySchedule, handleSaveRecordingLesson } from "./recording-lesson";
+import { handleDaySchedule, handleRecordingStudents, handleSaveRecordingLesson } from "./recording-lesson";
+import { handleGetTranscript, handleRequestTranscript, processTranscripts } from "./transcript";
 import { resolveSsoUser } from "./hemis-sso";
 
 export { RecordingSession };
@@ -315,6 +316,17 @@ async function handleRequest(request: Request, env: Env, ctx: ExecutionContext):
         return recLessonMatch[2] === "lesson"
           ? handleSaveRecordingLesson(request, admin, env, recId)
           : handleDaySchedule(request, admin, env, recId);
+      }
+
+      const recExtraMatch = path.match(/^\/api\/admin\/audiotap\/recordings\/(\d+)\/(students|transcript)$/);
+      if (recExtraMatch && (method === "GET" || (method === "POST" && recExtraMatch[2] === "transcript"))) {
+        const [admin, aerr] = await requireAdmin(request, env);
+        if (aerr) return aerr;
+        const recId = parseInt(recExtraMatch[1]);
+        if (recExtraMatch[2] === "students") return handleRecordingStudents(admin, env, recId);
+        return method === "GET"
+          ? handleGetTranscript(env, recId)
+          : handleRequestTranscript(request, admin, env, ctx, recId);
       }
 
       // ── Lessons ──
@@ -743,6 +755,9 @@ export default {
     );
     ctx.waitUntil(
       processAnalyses(env).catch((e) => console.error("Tahlil cron xatosi:", e?.message || e))
+    );
+    ctx.waitUntil(
+      processTranscripts(env).catch((e) => console.error("Transkript cron xatosi:", e?.message || e))
     );
   },
 };

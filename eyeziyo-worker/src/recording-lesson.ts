@@ -95,6 +95,48 @@ export async function handleDaySchedule(request: Request, admin: any, env: Env, 
   });
 }
 
+/**
+ * GET .../recordings/:id/students — darsdagi guruhlar talabalari (davomat emas, ro'yxat).
+ * HEMIS guruhi bo'lsa to'g'ridan-to'g'ri HEMIS'dan, aks holda bazadan.
+ */
+export async function handleRecordingStudents(admin: any, env: Env, id: number): Promise<Response> {
+  const row = await env.DB.prepare("SELECT group_names FROM recording_lessons WHERE audiotap_id = ?")
+    .bind(id).first<any>();
+  const names = String(row?.group_names || "").split(",").map((g) => g.trim()).filter(Boolean).slice(0, 30);
+  const groups: { name: string; source: string; students: string[] }[] = [];
+  for (const name of names) {
+    const g = await env.DB.prepare(
+      "SELECT id, hemis_id FROM groups_v2 WHERE institution_id = ? AND name = ? ORDER BY hemis_id IS NULL LIMIT 1"
+    ).bind(admin.institution_id, name).first<any>();
+    let students: string[] | null = null;
+    let source = "hemis";
+    if (g?.hemis_id && hemisConfigured(env)) {
+      try {
+        const found: string[] = [];
+        for (let page = 1; page <= 5; page++) {
+          const p = await hemisFetchPage<any>(env, "v1/data/student-list", { _group: g.hemis_id }, page, 200);
+          // Filtr ishlamay qolsa boshqa guruh talabalari aralashmasin.
+          found.push(...p.items.filter((s) => s.group?.id === g.hemis_id).map((s) => s.full_name));
+          if (page >= p.pageCount) break;
+        }
+        students = found;
+      } catch (e: any) {
+        console.error(`HEMIS talabalar xatosi (${name}):`, e?.message || e);
+      }
+    }
+    if (!students) {
+      source = "baza";
+      const rows = g ? await env.DB.prepare(
+        `SELECT u.name FROM student_groups sg JOIN users u ON u.id = sg.student_id
+          WHERE sg.group_id = ? AND COALESCE(u.type, '') != 'inactive'`
+      ).bind(g.id).all<any>() : { results: [] as any[] };
+      students = (rows.results || []).map((r: any) => r.name);
+    }
+    groups.push({ name, source, students: students.sort((a, b) => a.localeCompare(b)) });
+  }
+  return json({ groups });
+}
+
 /** Nomi bo'yicha (harf kattaligisiz) topadi, bo'lmasa yaratadi. */
 async function findOrCreate(
   db: D1Database, table: "subjects" | "groups_v2", instId: number, instType: string | null, name: string

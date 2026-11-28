@@ -1874,6 +1874,71 @@ function recListCard(title, items) {
   </div>`;
 }
 
+// ── Darsdagi talabalar (ro'yxat) va transkript ──
+async function loadRecStudents(id) {
+  const box = document.getElementById("d-students");
+  if (!box) return;
+  const card = (body, sub) => `<div class="card" style="margin-bottom:18px">
+    <div class="card-header"><div><div class="card-title">Darsdagi talabalar</div><div class="card-subtitle">${sub}</div></div></div>
+    <div class="card-body">${body}</div></div>`;
+  box.innerHTML = card(skeletonBlock(60), "Yuklanmoqda...");
+  try {
+    const { groups } = await api(`/api/admin/audiotap/recordings/${id}/students`);
+    if (!box.isConnected) return;
+    const total = groups.reduce((a, g) => a + g.students.length, 0);
+    box.innerHTML = card(groups.length ? groups.map(g => `
+      <details style="margin-bottom:8px">
+        <summary style="cursor:pointer"><b>${escapeHtml(g.name)}</b> — ${g.students.length} talaba ${g.source === "hemis" ? "" : '<span class="tag">bazadan</span>'}</summary>
+        <ol style="padding-left:26px;font-size:13px;line-height:1.8;margin-top:6px">${g.students.map(n => `<li>${escapeHtml(n)}</li>`).join("")}</ol>
+      </details>`).join("") : `<span class="sub">Guruh biriktirilmagan. "Dars biriktirish" orqali guruhni kiriting.</span>`,
+      groups.length ? `Jami ${total} talaba · guruh ro'yxati bo'yicha (davomat emas)` : "");
+  } catch (e) { box.innerHTML = card(`<span class="sub">${escapeHtml(e.message)}</span>`, ""); }
+}
+
+function labeledTranscriptHtml(text) {
+  const who = { "O'QITUVCHI": ["O'qituvchi", "var(--brand)"], "TALABA": ["Talaba", "var(--success)"], "VIDEO": ["Video/audio", "var(--warning)"] };
+  return String(text || "").split("\n").filter(l => l.trim()).map(l => {
+    const m = l.match(/^\[(\d{1,2}:\d{2}(?::\d{2})?)?\s*(O'QITUVCHI|TALABA|VIDEO)\]\s*/);
+    if (!m) return `<div style="margin:4px 0">${escapeHtml(l)}</div>`;
+    const [label, color] = who[m[2]];
+    return `<div style="margin:6px 0;padding-left:10px;border-left:3px solid ${color}">
+      <span style="font-size:11.5px;font-weight:600;color:${color}">${m[1] ? m[1] + " · " : ""}${label}</span><br>${escapeHtml(l.slice(m[0].length))}</div>`;
+  }).join("");
+}
+
+async function loadRecTranscript(r) {
+  const box = document.getElementById("d-transcript");
+  if (!box) return;
+  let t;
+  try { t = await api(`/api/admin/audiotap/recordings/${r.id}/transcript`); }
+  catch (e) { box.innerHTML = `<div class="error show">${escapeHtml(e.message)}</div>`; return; }
+  if (!box.isConnected) return;
+  // ~32 token/sek audio + ~25 000 token matn (80 daqiqaga), Batch narxida.
+  const cost = ((r.duration_seconds || 0) * (32 * 0.15 + 5.2 * 1.25)) / 1e6;
+  const busy = t.status && t.status !== "done" && t.status !== "failed";
+  const body = t.status === "done"
+    ? `${t.note ? `<p class="sub" style="color:var(--warning)">Chala qismlar: ${escapeHtml(t.note)}</p>` : ""}
+       <p class="sub">AI yozgan matn — xatolar bo'lishi mumkin.</p>
+       <div style="max-height:520px;overflow-y:auto;font-size:13.5px;line-height:1.6">${labeledTranscriptHtml(t.text)}</div>`
+    : busy ? `<span class="sub">Transkript tayyorlanmoqda. Bir necha daqiqadan keyin "Yangilash" ni bosing.</span>`
+    : `${t.status === "failed" ? `<div class="error show" style="margin-bottom:10px">${escapeHtml(t.error || "Xato")}</div>` : ""}
+       ${r.status === "stored" ? `<button class="btn-primary btn-sm" id="d-tr">Transkript olish (≈$${cost.toFixed(3)})</button>` : `<span class="sub">Audio hali saqlanmagan.</span>`}`;
+  box.innerHTML = `<div class="card" style="margin-bottom:18px">
+    <div class="card-header"><div><div class="card-title">Darsda aytilganlar</div><div class="card-subtitle">Transkript</div></div></div>
+    <div class="card-body">${body}</div></div>`;
+  const btn = document.getElementById("d-tr");
+  btn?.addEventListener("click", async () => {
+    // Pullik amal: tugma ikkinchi bosishda tasdiqlanadi.
+    if (!btn.dataset.ok) { btn.dataset.ok = "1"; btn.textContent = `Tasdiqlaysizmi? ≈$${cost.toFixed(3)} — yana bosing`; return; }
+    btn.disabled = true;
+    try {
+      await api(`/api/admin/audiotap/recordings/${r.id}/transcript`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+      toast("Transkript so'raldi", "success");
+      loadRecTranscript(r);
+    } catch (e) { toast(e.message, "error"); btn.disabled = false; }
+  });
+}
+
 async function renderRecordingDetail(id) {
   setBreadcrumbs([{ label: "Dashboard", route: "dashboard" }, { label: "Audio yozuvlar", route: "recordings" }, { label: `#${id}` }]);
   setMain(skeletonBlock(120) + skeletonBlock(300));
@@ -1920,7 +1985,11 @@ async function renderRecordingDetail(id) {
     ` : emptyStateHtml(
       busy ? "Tahlil qilinmoqda" : "Hali tahlil qilinmagan",
       busy ? "Natija odatda bir necha daqiqada tayyor bo'ladi. \"Yangilash\" tugmasini bosing." : "\"Tahlil qilish\" tugmasini bosing — tasdiqlaganingizdan keyin audio Gemini'ga yuboriladi.")}
+    <div id="d-students" style="margin-top:18px"></div>
+    <div id="d-transcript"></div>
   `);
+  loadRecStudents(id);
+  loadRecTranscript(r);
 
   document.getElementById("d-refresh").addEventListener("click", () => renderRecordingDetail(id));
   document.getElementById("d-assign")?.addEventListener("click", () => openAnalyzeModal(r, () => renderRecordingDetail(id)));

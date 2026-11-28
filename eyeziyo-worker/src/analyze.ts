@@ -7,17 +7,17 @@
  *  - bitta yozuv bir marta tahlil qilinadi (xatodan keyingina qayta).
  */
 
-interface AnalyzeEnv {
+export interface AnalyzeEnv {
   DB: D1Database;
   AUDIO_BUCKET?: R2Bucket;
   GEMINI_API_KEY: string;
 }
 
-const API = "https://generativelanguage.googleapis.com";
+export const API = "https://generativelanguage.googleapis.com";
 export const ANALYSIS_MODEL = "gemini-3.5-flash-lite";
 // Batch narxi, USD / 1M token (ai.google.dev/pricing, 2026-11).
-const PRICE_IN = 0.15;
-const PRICE_OUT = 1.25;
+export const PRICE_IN = 0.15;
+export const PRICE_OUT = 1.25;
 
 function json(data: any, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -25,7 +25,7 @@ function json(data: any, status = 200): Response {
   });
 }
 
-async function gemini(env: AnalyzeEnv, url: string, init: RequestInit = {}): Promise<Response> {
+export async function gemini(env: AnalyzeEnv, url: string, init: RequestInit = {}): Promise<Response> {
   const resp = await fetch(url, {
     ...init,
     headers: { "x-goog-api-key": env.GEMINI_API_KEY, ...(init.headers || {}) },
@@ -34,6 +34,31 @@ async function gemini(env: AnalyzeEnv, url: string, init: RequestInit = {}): Pro
     throw new Error(`Gemini ${resp.status}: ${(await resp.text()).slice(0, 300)}`);
   }
   return resp;
+}
+
+/** Gemini Files API'ga yuklaydi (fayllar 48 soatdan keyin o'zi o'chadi). */
+export async function uploadAudio(
+  env: AnalyzeEnv, bytes: ArrayBuffer | Uint8Array, mime: string, name: string
+): Promise<{ uri: string }> {
+  const start = await gemini(env, `${API}/upload/v1beta/files`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Upload-Protocol": "resumable",
+      "X-Goog-Upload-Command": "start",
+      "X-Goog-Upload-Header-Content-Length": String(bytes.byteLength),
+      "X-Goog-Upload-Header-Content-Type": mime,
+    },
+    body: JSON.stringify({ file: { display_name: name } }),
+  });
+  const uploadUrl = start.headers.get("x-goog-upload-url");
+  if (!uploadUrl) throw new Error("Gemini upload URL bermadi");
+  const uploaded = await gemini(env, uploadUrl, {
+    method: "POST",
+    headers: { "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" },
+    body: bytes,
+  });
+  return ((await uploaded.json()) as any).file;
 }
 
 /**
@@ -117,25 +142,7 @@ async function submitJob(env: AnalyzeEnv, id: number): Promise<void> {
     const mime = obj.httpMetadata?.contentType?.startsWith("audio/")
       ? obj.httpMetadata.contentType : "audio/ogg";
 
-    const start = await gemini(env, `${API}/upload/v1beta/files`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Goog-Upload-Protocol": "resumable",
-        "X-Goog-Upload-Command": "start",
-        "X-Goog-Upload-Header-Content-Length": String(obj.size),
-        "X-Goog-Upload-Header-Content-Type": mime,
-      },
-      body: JSON.stringify({ file: { display_name: `audiotap-${id}` } }),
-    });
-    const uploadUrl = start.headers.get("x-goog-upload-url");
-    if (!uploadUrl) throw new Error("Gemini upload URL bermadi");
-    const uploaded = await gemini(env, uploadUrl, {
-      method: "POST",
-      headers: { "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" },
-      body: await obj.arrayBuffer(),
-    });
-    const file = ((await uploaded.json()) as any).file;
+    const file = await uploadAudio(env, await obj.arrayBuffer(), mime, `audiotap-${id}`);
 
     const minutes = Math.max(1, Math.round((row.duration_seconds || 0) / 60));
     const request = {
