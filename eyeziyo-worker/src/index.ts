@@ -627,8 +627,11 @@ async function handleRequest(request: Request, env: Env, ctx: ExecutionContext):
       if (path === "/api/admin/hemis/sync" && method === "POST") {
         const [admin, aerr] = await requireAdmin(request, env);
         if (aerr) return aerr;
-        // Sync is expensive (many HEMIS subrequests + D1 writes) — keep it slow.
-        const rl = await checkRateLimit(env.DB, `hemis-sync:${admin.id}`, 30, 60);
+        // Paginated scopes (students ~110 pages, assignments ~180 pages) are
+        // driven one page per request by hemis.html at ~1 req/s, so the cap
+        // must comfortably exceed that. Abuse protection is the admin-only auth
+        // plus HEMIS's own upstream rate limit.
+        const rl = await checkRateLimit(env.DB, `hemis-sync:${admin.id}`, 300, 60);
         if (!rl.allowed) return rateLimitResponse(rl.retryAfter);
         return handleHemisSync(request, admin, env);
       }

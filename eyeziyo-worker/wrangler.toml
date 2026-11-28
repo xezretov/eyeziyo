@@ -5,7 +5,7 @@ compatibility_date = "2025-01-01"
 [vars]
 GEMINI_MODEL = "gemini-flash-lite-latest"
 # HEMIS integration base URL (no trailing slash). Per-university HEMIS instance.
-HEMIS_BASE_URL = "https://student.atmu.uz/rest"
+HEMIS_BASE_URL = "https://student.ipu-edu.uz/rest"
 
 # Audiotap (AES67 audio capture) webhook integration — see src/audiotap.ts.
 # AUDIOTAP_BASE_URL: audiotap serverining PUBLIC manzili, oxirida slash yo'q
