@@ -39,21 +39,15 @@ async function gemini(env: AnalyzeEnv, url: string, init: RequestInit = {}): Pro
 
 /**
  * Mezonlar va qoidalar tatuziyo (worker/src/gemini.ts, evaluateLesson) bilan bir xil;
- * farqi — matn transkript emas, audioning o'zi, video ulushini ham model aniqlaydi.
+ * farqi — matn transkript emas, audioning o'zi; video ulushi aniqlanmaydi (aniq aniqlash
+ * transkript talab qiladi va narxni ~3 baravar oshiradi).
  */
 function prompt(topic: string, minutes: number): string {
   return `Sen pedagogika fanlari bo'yicha tajribali metodist-ekspertsan. O'qituvchi darsini audioyozuv asosida diqqat bilan tinglab baholab, professional metodik tavsiyalar ber.
 
 DARS: ${topic} · ${minutes} daqiqa
 
-OVOZ MANBALARI: audioda O'QITUVCHI (jonli nutq), TALABA (talabalar) va VIDEO (darsda qo'yilgan yozib olingan video/audio) bo'lishi mumkin. Ularni bir-biridan ajrat.
-
-VIDEO/MEDIA QOIDALARI:
-- VIDEO parchalari o'qituvchi nutqi EMAS. topic_score, speech_score va method_score uchun dalilni faqat O'QITUVCHI va TALABA nutqidan ol.
-- Video qo'yish metodik usul bo'lishi mumkin: o'qituvchi videoni mavzuga bog'lab tanishtirgan va keyin muhokama qilgan bo'lsa, method_score da buni ijobiy hisobla; izohsiz uzoq video — salbiy.
-- Video dars vaqtining 30% dan ko'pini egallasa, speech_score 12 dan oshmasin va buni improvements da aniq ko'rsat (necha daqiqa, qaysi vaqt oralig'i).
-- interaction_score ni TALABA nutqi ulushi va talabalar necha marta gapirganiga tayanib qo'y.
-- media_pct — dars vaqtining necha foizi VIDEO ekanligi (video bo'lmasa 0).
+Darsda qo'yilgan yozib olingan video/audio o'qituvchi nutqi emas — uni o'qituvchi nutqi sifatida baholama.
 
 BAHOLASH MEZONLARI (har biri 0 dan 20 gacha BUTUN SON):
 - topic_score — Mavzu mosligi va ilmiy terminologiya: dars rejasi/sillabusga mosligi, sohaga oid tayanch kalit so'zlar zichligi va terminlarning to'g'ri kontekstda ishlatilishi.
@@ -78,8 +72,7 @@ TAVSIYALAR (advice) TALABLARI:
 - strengths va improvements uchun ham kamida 4 tadan band yoz.
 
 - summary: 2-3 gap dars haqida xulosa.
-- phases: darsning boshidan oxirigacha xronologik bosqichlari (5–12 ta). from/to — DAQIQADA (0 dan ${minutes} gacha), oraliqlar ketma-ket va butun darsni qoplasin. type: tashkiliy | kirish | yangi mavzu | misol | video | savol-javob | amaliy ish | mustahkamlash | uy vazifasi | mavzudan tashqari | jimlik. note: shu bosqichda nima bo'ldi, 1 gap.
-- media_note: video/media ishlatilishi haqida 1-2 gap (qancha vaqt, mavzuga mosmi, o'qituvchi izohladimi); video bo'lmasa bo'sh satr.
+- phases: darsning boshidan oxirigacha xronologik bosqichlari (5–12 ta). from/to — DAQIQADA (0 dan ${minutes} gacha), oraliqlar ketma-ket va butun darsni qoplasin. type: tashkiliy | kirish | yangi mavzu | misol | savol-javob | amaliy ish | mustahkamlash | uy vazifasi | mavzudan tashqari | jimlik. note: shu bosqichda nima bo'ldi, 1 gap.
 - Barcha matn o'zbek tilida (lotin yozuvi).`;
 }
 
@@ -91,14 +84,12 @@ const SCHEMA = {
     topic_score: score, speech_score: score, method_score: score,
     interaction_score: score, feedback_score: score,
     summary: { type: "STRING" }, strengths: strList, improvements: strList, advice: strList,
-    media_pct: score,
     phases: { type: "ARRAY", items: { type: "OBJECT", properties: {
       from: { type: "NUMBER" }, to: { type: "NUMBER" }, type: { type: "STRING" }, note: { type: "STRING" },
     }, required: ["from", "to", "type", "note"] } },
-    media_note: { type: "STRING" },
   },
   required: ["topic_score", "speech_score", "method_score", "interaction_score",
-    "feedback_score", "summary", "strengths", "improvements", "advice", "media_pct", "phases", "media_note"],
+    "feedback_score", "summary", "strengths", "improvements", "advice", "phases"],
 };
 
 const setStatus = (env: AnalyzeEnv, id: number, status: string, error = "") =>
@@ -184,7 +175,7 @@ export interface Evaluation {
   overall_score: number; topic_score: number; speech_score: number; method_score: number;
   interaction_score: number; feedback_score: number;
   summary: string; strengths: string[]; improvements: string[]; advice: string[];
-  timeline: { phases: { from: number; to: number; type: string; note: string }[]; media_pct: number; media_note: string };
+  timeline: { phases: { from: number; to: number; type: string; note: string }[] };
 }
 
 /** Model javobini tekshiradi; umumiy ball doim 5 mezon yig'indisi. */
@@ -201,13 +192,6 @@ export function parseEvaluation(text: string, minutes: number): Evaluation {
     method_score: crit(d.method_score), interaction_score: crit(d.interaction_score),
     feedback_score: crit(d.feedback_score),
   };
-  // Video ko'p bo'lsa nutq/metodika cheklanadi (model qoidani e'tiborsiz qoldirsa ham) — tatuziyo'dagidek.
-  const media = Math.min(100, Math.max(0, Number(d.media_pct) || 0));
-  if (media >= 30) s.speech_score = Math.min(s.speech_score, 12);
-  if (media >= 50) {
-    s.speech_score = Math.min(s.speech_score, 8);
-    s.method_score = Math.min(s.method_score, 14);
-  }
   const toMin = (v: any) => Math.max(0, Math.round((Number(v) || 0) * 10) / 10);
   const phases = (Array.isArray(d.phases) ? d.phases : [])
     .map((p: any) => ({ from: toMin(p?.from), to: toMin(p?.to),
@@ -224,7 +208,7 @@ export function parseEvaluation(text: string, minutes: number): Evaluation {
     overall_score: Object.values(s).reduce((a, b) => a + b, 0),
     summary: String(d.summary || ""),
     strengths: list(d.strengths), improvements: list(d.improvements), advice: list(d.advice),
-    timeline: { phases, media_pct: media, media_note: String(d.media_note || "").slice(0, 600) },
+    timeline: { phases },
   };
 }
 

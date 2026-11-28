@@ -1769,19 +1769,15 @@ function recTimelineHtml(tl, durationSec) {
   const total = Math.max(1, (durationSec || 0) / 60, ...phases.map(p => p.to));
   const color = (t) => /video/i.test(t) ? "var(--warning)" : /savol|amaliy/i.test(t) ? "var(--success)"
     : /jimlik|tashqari|tashkiliy/i.test(t) ? "var(--border-strong)" : "var(--brand)";
-  const media = Math.round(Number(tl.media_pct) || 0);
   return `
     <div class="card" style="margin-bottom:18px">
       <div class="card-header">
         <div><div class="card-title">Dars jarayoni</div><div class="card-subtitle">AI audio bo'yicha aniqlagan (taxminiy)</div></div>
-        ${media >= 5 ? `<span class="tag" style="color:var(--warning)">Video ${media}%</span>` : ""}
       </div>
       <div class="card-body">
         <div style="position:relative;height:22px;border-radius:6px;overflow:hidden;background:var(--bg-subtle);border:1px solid var(--border)">
           ${phases.map(p => `<div title="${escapeAttr(p.type)} · ${Math.round(p.from)}–${Math.round(p.to)} daq" style="position:absolute;top:0;bottom:0;left:${(p.from / total * 100).toFixed(2)}%;width:${((p.to - p.from) / total * 100).toFixed(2)}%;background:${color(p.type)};border-right:1px solid var(--bg-subtle)"></div>`).join("")}
         </div>
-        ${media >= 30 ? `<p class="sub" style="margin-top:10px;color:var(--warning)">Video ulushi 30% dan yuqori deb aniqlangani uchun nutq bahosi cheklangan. Audioni eshitib tekshiring.</p>` : ""}
-        ${tl.media_note ? `<p class="sub" style="margin-top:10px">${escapeHtml(tl.media_note)}</p>` : ""}
         <div class="table-wrap" style="margin-top:12px"><table class="data-table">
           <thead><tr><th style="width:110px">Vaqt</th><th style="width:170px">Bosqich</th><th>Nima bo'ldi</th></tr></thead>
           <tbody>${phases.map(p => `<tr>
