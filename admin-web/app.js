@@ -1643,6 +1643,17 @@ const REC_STATUS = {
   failed: { label: "Xato", color: "var(--danger)" },
 };
 
+// HEMIS jadvaliga bog'langan dars ma'lumoti (backend: recording_lessons).
+function lessonCell(r) {
+  const sub = (t) => `<div style="font-size:11.5px;color:var(--text-faint)">${t}</div>`;
+  if (r.lesson_status === "matched") {
+    return `<strong>${escapeHtml(r.subject_name || "—")}</strong>
+      ${sub(`${escapeHtml(r.employee_name || "—")} · ${escapeHtml(r.pair_name || "")} (${escapeHtml(r.lesson_start || "")}–${escapeHtml(r.lesson_end || "")})`)}
+      ${sub(escapeHtml(r.group_names || ""))}`;
+  }
+  return sub({ no_lesson: "Jadvalda dars yo'q", no_room: "Xona topilmadi" }[r.lesson_status] || "Tekshirilmoqda");
+}
+
 async function renderRecordings() {
   releaseAudioUrl();
   setBreadcrumbs([{ label: "Dashboard", route: "dashboard" }, { label: "Yozuvlar" }]);
@@ -1672,7 +1683,7 @@ async function renderRecordings() {
       : items;
     if (q) {
       filtered = filtered.filter(x =>
-        (x.source_name || "").toLowerCase().includes(q) ||
+        [x.source_name, x.subject_name, x.employee_name, x.group_names].join(" ").toLowerCase().includes(q) ||
         (x.schedule_name || "").toLowerCase().includes(q) ||
         (x.recording_id || "").toLowerCase().includes(q));
     }
@@ -1714,6 +1725,7 @@ async function renderRecordings() {
               <thead>
                 <tr>
                   <th>Manba</th>
+                  <th>Dars</th>
                   <th>Jadval</th>
                   <th>Profil</th>
                   <th class="num">Davomiylik</th>
@@ -1734,6 +1746,7 @@ async function renderRecordings() {
                       <div class="l-icon" style="width:28px;height:28px">${I.mic}</div>
                       <strong>${escapeHtml(r.source_name || "—")}</strong>
                     </div></td>
+                    <td>${lessonCell(r)}</td>
                     <td>${escapeHtml(r.schedule_name || "—")}</td>
                     <td><span class="tag">${escapeHtml(r.profile || "—")}${r.codec ? " · " + escapeHtml(r.codec) : ""}</span></td>
                     <td class="num">${fmtDuration(r.duration_seconds)}</td>

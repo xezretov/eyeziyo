@@ -399,16 +399,16 @@ export async function handleAudiotapList(request: Request, env: AudiotapEnv): Pr
   const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, rawLimit)) : 50;
   const status = url.searchParams.get("status") || "";
 
-  const cols = `id, event_id, recording_id, source_name, schedule_name, profile, codec,
-                container, size_bytes, duration_seconds, started_at, finalized_at,
-                completeness, gap_seconds_total, status, attempts, r2_key, error, created_at, updated_at`;
+  const sql = (where: string) => `SELECT a.id, a.event_id, a.recording_id, a.source_name, a.schedule_name,
+      a.profile, a.codec, a.container, a.size_bytes, a.duration_seconds, a.started_at, a.finalized_at,
+      a.completeness, a.gap_seconds_total, a.status, a.attempts, a.r2_key, a.error, a.created_at, a.updated_at,
+      l.status AS lesson_status, l.pair_name, l.start_time AS lesson_start, l.end_time AS lesson_end,
+      l.subject_name, l.employee_name, l.teacher_user_id, l.group_names, l.training_type
+    FROM audiotap_recordings a LEFT JOIN recording_lessons l ON l.audiotap_id = a.id
+    ${where} ORDER BY a.created_at DESC LIMIT ?`;
   const rows = status
-    ? await env.DB.prepare(
-        `SELECT ${cols} FROM audiotap_recordings WHERE status = ? ORDER BY created_at DESC LIMIT ?`
-      ).bind(status, limit).all()
-    : await env.DB.prepare(
-        `SELECT ${cols} FROM audiotap_recordings ORDER BY created_at DESC LIMIT ?`
-      ).bind(limit).all();
+    ? await env.DB.prepare(sql("WHERE a.status = ?")).bind(status, limit).all()
+    : await env.DB.prepare(sql("")).bind(limit).all();
 
   return json(rows.results || []);
 }

@@ -54,6 +54,7 @@ import {
   processPendingAudiotap,
 } from "./audiotap";
 import { runSync, SyncScope } from "./hemis-sync";
+import { matchPendingRecordings } from "./schedule-match";
 import { resolveSsoUser } from "./hemis-sso";
 
 export { RecordingSession };
@@ -711,6 +712,9 @@ export default {
   async scheduled(_evt: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
       processPendingAudiotap(env).catch((e) => console.error("Audiotap cron xatosi:", e?.message || e))
+    );
+    ctx.waitUntil(
+      matchPendingRecordings(env).catch((e) => console.error("Jadval cron xatosi:", e?.message || e))
     );
   },
 };
