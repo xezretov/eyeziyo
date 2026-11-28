@@ -1667,7 +1667,7 @@ function analysisCell(r) {
   if (r.status !== "stored") return "";
   const st = r.analysis_status;
   if (st === "done") {
-    return `<button class="btn-secondary btn-sm" data-result="${r.id}" title="Xarajat: $${(r.cost_usd || 0).toFixed(3)}">Baho: ${r.overall_score ?? "—"}/100</button>`;
+    return `<button class="btn-secondary btn-sm" data-result="${r.id}">Baho: ${r.overall_score ?? "—"}/100</button>`;
   }
   if (st && st !== "failed") return `<span class="tag">Tahlil qilinmoqda…</span>`;
   return `<button class="btn-secondary btn-sm" data-analyze="${r.id}">Tahlil qilish</button>
@@ -1693,8 +1693,6 @@ async function openAnalyzeModal(r, done = renderRecordings) {
   const started = new Date(r.started_at || (r.created_at || "").replace(" ", "T") + "Z");
   const localValue = isNaN(started) ? "" : started.toLocaleString("sv-SE").slice(0, 16).replace(" ", "T");
   const minutes = Math.round((r.duration_seconds || 0) / 60);
-  // ~32 token/sek audio (yuqori chegara) + javob, Batch narxida.
-  const cost = ((r.duration_seconds || 0) * 32 * 0.15 + 3000 * 1.25) / 1e6;
   const canAnalyze = r.status === "stored";
   // Jadvaldan tanlangan juftlik (qo'lda kiritilsa bo'sh qoladi).
   let picked = r.pair_name ? { pair_name: r.pair_name, start_time: r.lesson_start, end_time: r.lesson_end } : {};
@@ -1733,7 +1731,7 @@ async function openAnalyzeModal(r, done = renderRecordings) {
         <label class="field"><span class="label">Mavzu</span>
           <input type="text" name="topic" maxlength="200" placeholder="Bo'sh qolsa fan nomi olinadi" value="${escapeAttr(r.lesson_topic || "")}"></label>
         <p class="confirm-text">${canAnalyze
-          ? `<b>Saqlash</b> — bepul, faqat darsni biriktiradi. <b>Tahlil qilish</b> — audio Gemini'ga yuboriladi, taxminiy xarajat <b>$${cost.toFixed(3)}</b> gacha.`
+          ? `<b>Saqlash</b> — faqat darsni biriktiradi. <b>Tahlil qilish</b> — darsni biriktirib, audioni AI tahliliga yuboradi.`
           : "Audio hali saqlanmagan — hozircha faqat darsni biriktirish mumkin."}</p>
         <div class="error" id="an-error"></div>
         <div class="modal-actions">
@@ -1913,8 +1911,6 @@ async function loadRecTranscript(r) {
   try { t = await api(`/api/admin/audiotap/recordings/${r.id}/transcript`); }
   catch (e) { box.innerHTML = `<div class="error show">${escapeHtml(e.message)}</div>`; return; }
   if (!box.isConnected) return;
-  // ~32 token/sek audio + ~25 000 token matn (80 daqiqaga), Batch narxida.
-  const cost = ((r.duration_seconds || 0) * (32 * 0.15 + 5.2 * 1.25)) / 1e6;
   const busy = t.status && t.status !== "done" && t.status !== "failed";
   const body = t.status === "done"
     ? `${t.note ? `<p class="sub" style="color:var(--warning)">Chala qismlar: ${escapeHtml(t.note)}</p>` : ""}
@@ -1922,14 +1918,14 @@ async function loadRecTranscript(r) {
        <div style="max-height:520px;overflow-y:auto;font-size:13.5px;line-height:1.6">${labeledTranscriptHtml(t.text)}</div>`
     : busy ? `<span class="sub">Transkript tayyorlanmoqda. Bir necha daqiqadan keyin "Yangilash" ni bosing.</span>`
     : `${t.status === "failed" ? `<div class="error show" style="margin-bottom:10px">${escapeHtml(t.error || "Xato")}</div>` : ""}
-       ${r.status === "stored" ? `<button class="btn-primary btn-sm" id="d-tr">Transkript olish (≈$${cost.toFixed(3)})</button>` : `<span class="sub">Audio hali saqlanmagan.</span>`}`;
+       ${r.status === "stored" ? `<button class="btn-primary btn-sm" id="d-tr">Transkript olish</button>` : `<span class="sub">Audio hali saqlanmagan.</span>`}`;
   box.innerHTML = `<div class="card" style="margin-bottom:18px">
     <div class="card-header"><div><div class="card-title">Darsda aytilganlar</div><div class="card-subtitle">Transkript</div></div></div>
     <div class="card-body">${body}</div></div>`;
   const btn = document.getElementById("d-tr");
   btn?.addEventListener("click", async () => {
-    // Pullik amal: tugma ikkinchi bosishda tasdiqlanadi.
-    if (!btn.dataset.ok) { btn.dataset.ok = "1"; btn.textContent = `Tasdiqlaysizmi? ≈$${cost.toFixed(3)} — yana bosing`; return; }
+    // Tasodifiy bosishdan himoya: ikkinchi bosishda tasdiqlanadi.
+    if (!btn.dataset.ok) { btn.dataset.ok = "1"; btn.textContent = "Tasdiqlaysizmi? Yana bosing"; return; }
     btn.disabled = true;
     try {
       await api(`/api/admin/audiotap/recordings/${r.id}/transcript`, { method: "POST", body: JSON.stringify({ confirm: true }) });
