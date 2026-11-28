@@ -186,6 +186,7 @@ function route(view, params) {
   else if (view === "subjects") renderSubjects();
   else if (view === "auditoriums") renderAuditoriums();
   else if (view === "recordings") renderRecordings();
+  else if (view === "recording") renderRecordingDetail(params.id);
   else if (view === "evals") renderEvalQuestions();
   else if (view === "settings") renderSettings();
   else if (view && view.startsWith("hier:")) renderHierarchy(view.split(":")[1]);
@@ -502,6 +503,7 @@ function updateOrgChip() {
 function highlightNav(view) {
   let navView = view;
   if (view === "teacher") navView = "teachers";
+  if (view === "recording") navView = "recordings";
   else if (view === "student") navView = "students";
   else if (view === "group") navView = "groups";
   root.querySelectorAll(".side-item[data-route]").forEach(b => {
@@ -1659,7 +1661,7 @@ function analysisCell(r) {
   if (r.status !== "stored") return "";
   const st = r.analysis_status;
   if (st === "done") {
-    return `<button class="btn-secondary btn-sm" data-result="${r.analysis_teacher_id}" title="Xarajat: $${(r.cost_usd || 0).toFixed(3)}">Baho: ${r.overall_score ?? "—"}/100</button>`;
+    return `<button class="btn-secondary btn-sm" data-result="${r.id}" title="Xarajat: $${(r.cost_usd || 0).toFixed(3)}">Baho: ${r.overall_score ?? "—"}/100</button>`;
   }
   if (st && st !== "failed") return `<span class="tag">Tahlil qilinmoqda…</span>`;
   return `<button class="btn-secondary btn-sm" data-analyze="${r.id}">Tahlil qilish</button>
@@ -1670,10 +1672,10 @@ function bindAnalysisButtons(items) {
   document.querySelectorAll("[data-analyze]").forEach(b => b.addEventListener("click", () =>
     openAnalyzeModal(items.find(x => String(x.id) === b.dataset.analyze))));
   document.querySelectorAll("[data-result]").forEach(b => b.addEventListener("click", () =>
-    route("teacher", { id: parseInt(b.dataset.result) })));
+    route("recording", { id: parseInt(b.dataset.result) })));
 }
 
-async function openAnalyzeModal(r) {
+async function openAnalyzeModal(r, done = renderRecordings) {
   let teachers;
   try { teachers = await api("/api/admin/teachers"); }
   catch (e) { toast(e.message, "error"); return; }
@@ -1731,9 +1733,144 @@ async function openAnalyzeModal(r) {
       }) });
       close();
       toast("Tahlilga yuborildi", "success");
-      renderRecordings();
+      done();
     } catch (ex) { errorEl.textContent = ex.message; errorEl.classList.add("show"); btn.disabled = false; }
   });
+}
+
+// ── Yozuv sahifasi (tatuziyo'dagidek): baho, mezonlar, dars jarayoni ──
+const REC_CRITERIA = [
+  ["topic_score", "Mavzu mosligi va ilmiy terminologiya", "#2563EB"],
+  ["speech_score", "Nutq maqsadliligi va akademik tozalik", "#06B6D4"],
+  ["method_score", "Metodik mahorat va tushuntirish uslubi", "#7C3AED"],
+  ["interaction_score", "Interaktivlik va talabalar qamrovi", "#059669"],
+  ["feedback_score", "Baholash va teskari aloqa", "#D97706"],
+];
+
+function recCriteriaHtml(an) {
+  return `<div class="criteria-list">${REC_CRITERIA.map(([key, label, color]) => {
+    const v = Number(an[key]) || 0;
+    const pct = Math.min(100, Math.max(0, Math.round(v / 20 * 100)));
+    const tag = pct >= 80 ? "A'lo" : pct >= 60 ? "Yaxshi" : pct >= 40 ? "O'rta" : "Zaif";
+    const tagCls = pct >= 80 ? "success" : pct >= 60 ? "brand" : pct >= 40 ? "warning" : "danger";
+    return `<div class="crit-row">
+      <div class="crit-top">
+        <span class="crit-name">${escapeHtml(label)} <span class="ai-tag ${tagCls}" style="font-size:10px;padding:1px 6px">${tag}</span></span>
+        <span class="crit-val">${v}<span class="crit-max">/20</span></span>
+      </div>
+      <div class="crit-bar-wrap"><div class="crit-bar" style="width:${pct}%;background:${color}"></div></div>
+    </div>`;
+  }).join("")}</div>`;
+}
+
+function recTimelineHtml(tl, durationSec) {
+  const phases = (tl?.phases || []).slice().sort((a, b) => a.from - b.from);
+  if (!phases.length) return "";
+  const total = Math.max(1, (durationSec || 0) / 60, ...phases.map(p => p.to));
+  const color = (t) => /video/i.test(t) ? "var(--warning)" : /savol|amaliy/i.test(t) ? "var(--success)"
+    : /jimlik|tashqari|tashkiliy/i.test(t) ? "var(--border-strong)" : "var(--brand)";
+  const media = Math.round(Number(tl.media_pct) || 0);
+  return `
+    <div class="card" style="margin-bottom:18px">
+      <div class="card-header">
+        <div><div class="card-title">Dars jarayoni</div><div class="card-subtitle">AI audio bo'yicha aniqlagan (taxminiy)</div></div>
+        ${media >= 5 ? `<span class="tag" style="color:var(--warning)">Video ${media}%</span>` : ""}
+      </div>
+      <div class="card-body">
+        <div style="position:relative;height:22px;border-radius:6px;overflow:hidden;background:var(--bg-subtle);border:1px solid var(--border)">
+          ${phases.map(p => `<div title="${escapeAttr(p.type)} · ${Math.round(p.from)}–${Math.round(p.to)} daq" style="position:absolute;top:0;bottom:0;left:${(p.from / total * 100).toFixed(2)}%;width:${((p.to - p.from) / total * 100).toFixed(2)}%;background:${color(p.type)};border-right:1px solid var(--bg-subtle)"></div>`).join("")}
+        </div>
+        ${media >= 30 ? `<p class="sub" style="margin-top:10px;color:var(--warning)">Video ulushi 30% dan yuqori deb aniqlangani uchun nutq bahosi cheklangan. Audioni eshitib tekshiring.</p>` : ""}
+        ${tl.media_note ? `<p class="sub" style="margin-top:10px">${escapeHtml(tl.media_note)}</p>` : ""}
+        <div class="table-wrap" style="margin-top:12px"><table class="data-table">
+          <thead><tr><th style="width:110px">Vaqt</th><th style="width:170px">Bosqich</th><th>Nima bo'ldi</th></tr></thead>
+          <tbody>${phases.map(p => `<tr>
+            <td style="white-space:nowrap">${Math.round(p.from)}–${Math.round(p.to)} daq</td>
+            <td><span class="tag">${escapeHtml(p.type || "—")}</span></td>
+            <td>${escapeHtml(p.note || "")}</td></tr>`).join("")}</tbody>
+        </table></div>
+      </div>
+    </div>`;
+}
+
+function recListCard(title, items) {
+  if (!items?.length) return "";
+  return `<div class="card" style="margin-bottom:18px">
+    <div class="card-header"><div class="card-title">${title}</div></div>
+    <div class="card-body"><ul style="padding-left:18px;font-size:13.5px;line-height:1.8">${items.map(x => `<li>${escapeHtml(x)}</li>`).join("")}</ul></div>
+  </div>`;
+}
+
+async function renderRecordingDetail(id) {
+  setBreadcrumbs([{ label: "Dashboard", route: "dashboard" }, { label: "Audio yozuvlar", route: "recordings" }, { label: `#${id}` }]);
+  setMain(skeletonBlock(120) + skeletonBlock(300));
+  let d;
+  try { d = await api(`/api/admin/audiotap/recordings/${id}`); }
+  catch (err) { setMain(emptyStateHtml("Yozuvni ochib bo'lmadi", escapeHtml(err.message))); return; }
+
+  const r = d.recording, an = d.evaluation, st = r.analysis_status;
+  const busy = st && st !== "done" && st !== "failed";
+  const started = r.started_at ? new Date(r.started_at).toLocaleString("sv-SE").slice(0, 16) : "—";
+  const minutes = Math.round((r.duration_seconds || 0) / 60);
+  const topic = d.lesson?.topic || r.subject_name || `Yozuv #${r.id}`;
+  const teacher = d.lesson?.teacher_name || r.employee_name || "O'qituvchi aniqlanmagan";
+  const groups = d.lesson?.group_name || r.group_names || "";
+
+  setMain(`
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">${escapeHtml(topic)}</h1>
+        <div class="page-subtitle">${escapeHtml(teacher)}${groups ? " · " + escapeHtml(groups) : ""}</div>
+        <div class="page-subtitle">${escapeHtml(r.source_name || "")} · ${escapeHtml(started)} · ${minutes} daqiqa${r.pair_name ? " · " + escapeHtml(r.pair_name) : ""}</div>
+      </div>
+      <div class="page-actions">
+        ${r.status === "stored" ? `<button class="btn-secondary btn-sm" id="d-play">▶ Tinglash</button>` : ""}
+        ${r.status === "stored" && (!st || st === "failed") ? `<button class="btn-primary btn-sm" id="d-analyze">Tahlil qilish</button>` : ""}
+        <button class="btn-secondary btn-sm" id="d-refresh">${I.refresh} Yangilash</button>
+      </div>
+    </div>
+    <div id="d-player" style="margin-bottom:14px"></div>
+    ${st === "failed" ? `<div class="error show" style="margin-bottom:14px">Tahlil xatosi: ${escapeHtml(r.analysis_error || "")}</div>` : ""}
+    ${an ? `
+      <div class="card" style="margin-bottom:18px">
+        <div class="card-header">
+          <div><div class="card-title">AI baho</div><div class="card-subtitle">5 pedagogik mezon bo'yicha</div></div>
+          <span class="score-chip ${an.overall_score >= 80 ? "success" : an.overall_score >= 60 ? "brand" : an.overall_score >= 40 ? "warning" : "danger"}" style="font-size:18px;padding:6px 14px">${an.overall_score}<span style="font-size:12px;opacity:.7">/100</span></span>
+        </div>
+        <div class="card-body">${recCriteriaHtml(an)}${an.summary ? `<p style="margin-top:14px;font-size:13.5px;line-height:1.65">${escapeHtml(an.summary)}</p>` : ""}</div>
+      </div>
+      ${recTimelineHtml(d.timeline, r.duration_seconds)}
+      ${recListCard("Kuchli tomonlar", an.strengths)}
+      ${recListCard("Yaxshilash kerak", an.improvements)}
+      ${recListCard("AI tavsiyalari", an.advice)}
+    ` : emptyStateHtml(
+      busy ? "Tahlil qilinmoqda" : "Hali tahlil qilinmagan",
+      busy ? "Natija odatda bir necha daqiqada tayyor bo'ladi. \"Yangilash\" tugmasini bosing." : "\"Tahlil qilish\" tugmasini bosing — tasdiqlaganingizdan keyin audio Gemini'ga yuboriladi.")}
+  `);
+
+  document.getElementById("d-refresh").addEventListener("click", () => renderRecordingDetail(id));
+  document.getElementById("d-analyze")?.addEventListener("click", () => openAnalyzeModal(r, () => renderRecordingDetail(id)));
+  const play = document.getElementById("d-play");
+  play?.addEventListener("click", async () => {
+    play.disabled = true; play.textContent = "Yuklanmoqda...";
+    try {
+      const res = await fetch(API + `/api/admin/audiotap/recordings/${id}/audio`, { headers: { Authorization: `Bearer ${Auth.token}` } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      document.getElementById("d-player").innerHTML = `<audio controls autoplay src="${url}" style="width:100%"></audio>`;
+      play.textContent = "▶ Tinglash";
+    } catch (e) {
+      toast("Audioni yuklab bo'lmadi: " + e.message, "error");
+      play.disabled = false; play.textContent = "▶ Tinglash";
+    }
+  });
+}
+
+function bindRecordingRows() {
+  document.querySelectorAll("#rec-body tr[data-open]").forEach(tr => tr.addEventListener("click", (e) => {
+    if (e.target.closest("button, audio, a")) return;
+    route("recording", { id: parseInt(tr.dataset.open) });
+  }));
 }
 
 async function renderRecordings() {
@@ -1823,7 +1960,7 @@ async function renderRecordings() {
                   const st = REC_STATUS[r.status] || { label: r.status || "—", color: "var(--text-faint)" };
                   const isStored = r.status === "stored";
                   return `
-                  <tr>
+                  <tr data-open="${r.id}" style="cursor:pointer" title="Batafsil ko'rish">
                     <td><div style="display:flex;align-items:center;gap:8px">
                       <div class="l-icon" style="width:28px;height:28px">${I.mic}</div>
                       <strong>${escapeHtml(r.source_name || "—")}</strong>
@@ -1871,6 +2008,7 @@ async function renderRecordings() {
 
     const byId = new Map(items.map(x => [String(x.id), x]));
     bindAnalysisButtons(items);
+    bindRecordingRows();
     document.querySelectorAll("#rec-body [data-play]").forEach(b => {
       b.addEventListener("click", () => playRecording(b.dataset.play, byId.get(b.dataset.play), b));
     });

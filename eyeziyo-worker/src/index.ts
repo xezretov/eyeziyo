@@ -50,7 +50,7 @@ import {
 import { handleAiAsk, handleAiTts, handleAiStt } from "./ai-assistant";
 import { hemisConfigured, ssoConfigured, HemisError } from "./hemis-client";
 import {
-  handleAudiotapWebhook, handleAudiotapList, handleAudiotapAudio, handleAudiotapRetry,
+  handleAudiotapWebhook, handleAudiotapList, handleAudiotapDetail, handleAudiotapAudio, handleAudiotapRetry,
   processPendingAudiotap,
 } from "./audiotap";
 import { runSync, SyncScope } from "./hemis-sync";
@@ -280,6 +280,12 @@ async function handleRequest(request: Request, env: Env, ctx: ExecutionContext):
         const [, aerr] = await requireAdmin(request, env);
         if (aerr) return aerr;
         return handleAudiotapList(request, env);
+      }
+      const audiotapDetailMatch = path.match(/^\/api\/admin\/audiotap\/recordings\/(\d+)$/);
+      if (audiotapDetailMatch && method === "GET") {
+        const [, aerr] = await requireAdmin(request, env);
+        if (aerr) return aerr;
+        return handleAudiotapDetail(env, parseInt(audiotapDetailMatch[1]));
       }
       const audiotapAudioMatch = path.match(/^\/api\/admin\/audiotap\/recordings\/(\d+)\/audio$/);
       if (audiotapAudioMatch && method === "GET") {

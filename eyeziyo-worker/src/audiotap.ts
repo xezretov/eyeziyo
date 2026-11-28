@@ -392,14 +392,7 @@ export async function processPendingAudiotap(env: AudiotapEnv): Promise<number> 
   return (rows.results || []).length;
 }
 
-// ── Admin: list recordings ──
-export async function handleAudiotapList(request: Request, env: AudiotapEnv): Promise<Response> {
-  const url = new URL(request.url);
-  const rawLimit = parseInt(url.searchParams.get("limit") || "50", 10);
-  const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, rawLimit)) : 50;
-  const status = url.searchParams.get("status") || "";
-
-  const sql = (where: string) => `SELECT a.id, a.event_id, a.recording_id, a.source_name, a.schedule_name,
+const listSql = (where: string) => `SELECT a.id, a.event_id, a.recording_id, a.source_name, a.schedule_name,
       a.profile, a.codec, a.container, a.size_bytes, a.duration_seconds, a.started_at, a.finalized_at,
       a.completeness, a.gap_seconds_total, a.status, a.attempts, a.r2_key, a.error, a.created_at, a.updated_at,
       l.status AS lesson_status, l.pair_name, l.start_time AS lesson_start, l.end_time AS lesson_end,
@@ -410,11 +403,44 @@ export async function handleAudiotapList(request: Request, env: AudiotapEnv): Pr
       LEFT JOIN audio_analyses j ON j.audiotap_id = a.id
       LEFT JOIN evaluations e ON e.lesson_id = j.lesson_id
     ${where} ORDER BY a.created_at DESC LIMIT ?`;
+
+// ── Admin: list recordings ──
+export async function handleAudiotapList(request: Request, env: AudiotapEnv): Promise<Response> {
+  const url = new URL(request.url);
+  const rawLimit = parseInt(url.searchParams.get("limit") || "50", 10);
+  const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, rawLimit)) : 50;
+  const status = url.searchParams.get("status") || "";
+
   const rows = status
-    ? await env.DB.prepare(sql("WHERE a.status = ?")).bind(status, limit).all()
-    : await env.DB.prepare(sql("")).bind(limit).all();
+    ? await env.DB.prepare(listSql("WHERE a.status = ?")).bind(status, limit).all()
+    : await env.DB.prepare(listSql("")).bind(limit).all();
 
   return json(rows.results || []);
+}
+
+// ── Admin: bitta yozuv — dars, baho va dars bosqichlari ──
+export async function handleAudiotapDetail(env: AudiotapEnv, rowId: number): Promise<Response> {
+  const recording = await env.DB.prepare(listSql("WHERE a.id = ?")).bind(rowId, 1).first<any>();
+  if (!recording) return json({ detail: "Yozuv topilmadi" }, 404);
+  const job = await env.DB.prepare(
+    `SELECT j.timeline, j.lesson_id, l.topic, l.group_name, u.name AS teacher_name
+       FROM audio_analyses j
+       JOIN lessons l ON l.id = j.lesson_id
+       LEFT JOIN users u ON u.id = l.user_id
+      WHERE j.audiotap_id = ?`
+  ).bind(rowId).first<any>();
+  const ev = job
+    ? await env.DB.prepare("SELECT * FROM evaluations WHERE lesson_id = ?").bind(job.lesson_id).first<any>()
+    : null;
+  const parse = (v: any, fallback: any) => {
+    try { return v ? JSON.parse(v) : fallback; } catch { return fallback; }
+  };
+  return json({
+    recording,
+    lesson: job ? { id: job.lesson_id, topic: job.topic, group_name: job.group_name, teacher_name: job.teacher_name } : null,
+    evaluation: ev ? { ...ev, strengths: parse(ev.strengths, []), improvements: parse(ev.improvements, []), advice: parse(ev.advice, []) } : null,
+    timeline: parse(job?.timeline, null),
+  });
 }
 
 // ── Admin: stream stored audio from R2 (Range-aware, so <audio> can seek) ──
