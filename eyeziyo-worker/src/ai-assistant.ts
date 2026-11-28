@@ -106,7 +106,7 @@ async function gatherContext(admin: any, env: Env): Promise<any> {
   `).bind(instId).all();
 
   const studentCount = await env.DB.prepare(
-    "SELECT COUNT(*) AS c FROM users WHERE role = 'student' AND institution_id = ?"
+    "SELECT COUNT(*) AS c FROM users WHERE role = 'student' AND institution_id = ? AND COALESCE(type, '') != 'inactive'"
   ).bind(instId).first();
 
   return {

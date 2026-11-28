@@ -250,6 +250,8 @@ export async function syncTeachers(env: SyncEnv, instId: number): Promise<SyncRe
 
 // ── students (one page per call) + group membership ──
 export async function syncStudents(env: SyncEnv, instId: number, page: number): Promise<SyncResult> {
+  // To'liq o'tish boshlangan vaqt — oxirida ko'rinmagan talabalar shu bo'yicha aniqlanadi.
+  if (page <= 1) await recordState(env.DB, instId, "students_run", { total: 0, page: 1 });
   const pg = await hemisFetchPage<HemisStudent>(env, "v1/data/student-list", {}, page);
   const existing = await idMap(
     env.DB,
@@ -274,7 +276,7 @@ export async function syncStudents(env: SyncEnv, instId: number, page: number): 
     const rowId = existing.get(s.id);
     if (rowId) {
       stmts.push(env.DB.prepare(
-        "UPDATE users SET name = ?, avatar = ?, course_type = ? WHERE id = ?"
+        "UPDATE users SET name = ?, avatar = ?, course_type = ?, type = 'university', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
       ).bind(name, avatar, level, rowId));
       updated++;
     } else {
@@ -300,6 +302,11 @@ export async function syncStudents(env: SyncEnv, instId: number, page: number): 
     for (const m of membership) {
       const studentRowId = freshMap.get(m.hemisStudentId);
       if (!studentRowId) continue;
+      // Guruhi o'zgargan talabaning eski HEMIS guruhi olib tashlanadi (qo'lda qo'shilganlari qoladi).
+      linkStmts.push(env.DB.prepare(
+        `DELETE FROM student_groups WHERE student_id = ? AND group_id != ?
+           AND group_id IN (SELECT id FROM groups_v2 WHERE hemis_id IS NOT NULL)`
+      ).bind(studentRowId, m.groupRowId));
       linkStmts.push(env.DB.prepare(
         "INSERT OR IGNORE INTO student_groups (student_id, group_id) VALUES (?, ?)"
       ).bind(studentRowId, m.groupRowId));
@@ -309,10 +316,31 @@ export async function syncStudents(env: SyncEnv, instId: number, page: number): 
 
   const done = page >= pg.pageCount;
   await recordState(env.DB, instId, "students", { total: pg.totalCount, page });
+  if (done) await deactivateMissingStudents(env.DB, instId, pg.totalCount);
   return {
     entity: "students", total: pg.totalCount, inserted, updated,
     page, page_count: pg.pageCount, done,
   };
+}
+
+/**
+ * HEMIS ro'yxatidan chiqqan talabalar o'chirilmaydi, type = 'inactive' bo'ladi.
+ * Himoya: to'liq o'tishda kamida 99% talaba ko'rilmagan bo'lsa hech narsa qilinmaydi.
+ */
+async function deactivateMissingStudents(db: D1Database, instId: number, total: number): Promise<void> {
+  const run = await db.prepare(
+    "SELECT synced_at FROM hemis_sync_state WHERE institution_id = ? AND entity = 'students_run'"
+  ).bind(instId).first<{ synced_at: number }>();
+  if (!run || !total) return;
+  const scope = "institution_id = ? AND role = 'student' AND hemis_id IS NOT NULL";
+  const seen = await db.prepare(
+    `SELECT COUNT(*) AS c FROM users WHERE ${scope} AND updated_at >= datetime(?, 'unixepoch')`
+  ).bind(instId, run.synced_at).first<{ c: number }>();
+  if ((seen?.c || 0) < total * 0.99) return;
+  await db.prepare(
+    `UPDATE users SET type = 'inactive' WHERE ${scope}
+       AND updated_at < datetime(?, 'unixepoch') AND COALESCE(type, '') != 'inactive'`
+  ).bind(instId, run.synced_at).run();
 }
 
 // ── assignments: curriculum-subject-teacher -> teacher_subjects + teacher_groups ──
@@ -388,7 +416,7 @@ export async function syncCourses(env: SyncEnv, instId: number): Promise<SyncRes
     `SELECT sg.group_id AS gid, u.course_type AS lvl, COUNT(*) AS c
      FROM student_groups sg
      JOIN users u ON sg.student_id = u.id
-     WHERE u.institution_id = ? AND u.role = 'student' AND u.course_type != ''
+     WHERE u.institution_id = ? AND u.role = 'student' AND u.course_type != '' AND COALESCE(u.type, '') != 'inactive'
      GROUP BY sg.group_id, u.course_type`
   ).bind(instId).all<{ gid: number; lvl: string; c: number }>();
   const bestLevel = new Map<number, { lvl: string; c: number }>();

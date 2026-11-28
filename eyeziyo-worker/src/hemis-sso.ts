@@ -68,7 +68,8 @@ export async function resolveSsoUser(env: SsoEnv, token: string): Promise<any> {
   if (user) {
     // Keep identity fields fresh (backfill hemis_id/pinfl for pre-synced rows).
     await env.DB.prepare(
-      "UPDATE users SET name = ?, avatar = ?, hemis_id = ?, pinfl = ? WHERE id = ?"
+      // HEMIS orqali kirgan talaba faol hisoblanadi.
+      "UPDATE users SET name = ?, avatar = ?, hemis_id = ?, pinfl = ?, type = CASE WHEN type = 'inactive' THEN 'university' ELSE type END WHERE id = ?"
     ).bind(name, avatar, student.student_id, student.pinfl, user.id).run();
     return await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(user.id).first<any>();
   }

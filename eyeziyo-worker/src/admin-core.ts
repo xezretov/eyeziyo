@@ -181,6 +181,7 @@ export async function handleListHierarchy(request: Request, admin: any, env: Env
      FROM student_groups sg
      JOIN groups_v2 g ON sg.group_id = g.id
      WHERE g.institution_id = ? AND g.parent_node_id IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM users x WHERE x.id = sg.student_id AND x.type = 'inactive')
      GROUP BY g.parent_node_id`
   ).bind(instId).all();
   for (const r of sAgg.results as any[]) studentByNode[r.nid as number] = Number(r.c || 0);
@@ -327,6 +328,7 @@ export async function handleListSubjects(admin: any, env: Env): Promise<Response
        SELECT tg.subject_id, COUNT(DISTINCT sg.student_id) AS c
        FROM (SELECT DISTINCT subject_id, group_id FROM teacher_groups WHERE subject_id IS NOT NULL) tg
        JOIN student_groups sg ON sg.group_id = tg.group_id
+       WHERE NOT EXISTS (SELECT 1 FROM users x WHERE x.id = sg.student_id AND x.type = 'inactive')
        GROUP BY tg.subject_id
      ) sc ON sc.subject_id = s.id
      WHERE s.institution_id = ? AND (s.type IS NULL OR s.type = ?)
@@ -435,7 +437,8 @@ export async function handleListGroups(request: Request, admin: any, env: Env): 
   let query = `
     SELECT g.*, h.name as parent_name, h.node_type as parent_node_type,
            u.name as class_teacher_name,
-           (SELECT COUNT(*) FROM student_groups sg WHERE sg.group_id = g.id) as student_count,
+           (SELECT COUNT(*) FROM student_groups sg WHERE sg.group_id = g.id
+              AND NOT EXISTS (SELECT 1 FROM users x WHERE x.id = sg.student_id AND x.type = 'inactive')) as student_count,
            (SELECT COUNT(DISTINCT tg.teacher_id) FROM teacher_groups tg WHERE tg.group_id = g.id) as teacher_count,
            (SELECT COUNT(*) FROM lessons l WHERE l.group_name = g.name) as lesson_count,
            (SELECT ROUND(AVG(e.overall_score)) FROM lessons l JOIN evaluations e ON e.lesson_id = l.id WHERE l.group_name = g.name) as avg_score
@@ -472,6 +475,7 @@ export async function handleGetGroup(admin: any, env: Env, id: number): Promise<
   const students = await env.DB.prepare(`
     SELECT u.id, u.name, u.email, u.avatar FROM users u
     JOIN student_groups sg ON sg.student_id = u.id WHERE sg.group_id = ?
+      AND COALESCE(u.type, '') != 'inactive'
   `).bind(id).all();
 
   // Teachers: assigned + per-teacher stats scoped to this group (by name match on lessons)
