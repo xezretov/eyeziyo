@@ -11,18 +11,19 @@ interface MatchEnv extends HemisEnv {
   DB: D1Database;
 }
 
-interface ScheduleItem {
+export interface ScheduleItem {
   id: number;
   subject?: { id: number; name: string };
   group?: { id: number; name: string };
   trainingType?: { name: string };
   lessonPair?: { name: string; start_time: string; end_time: string };
   employee?: { id: number; name: string };
+  auditorium?: { code: number; name: string };
   lesson_date: number; // UTC yarim tun (sekund)
 }
 
 // HEMIS juftlik vaqtlari mahalliy (Asia/Tashkent, UTC+5, yozgi vaqt yo'q).
-const TZ_OFFSET = 5 * 3600;
+export const TZ_OFFSET = 5 * 3600;
 // Juda qisqa to'qnashuv (masalan test yozuvi) dars hisoblanmaydi.
 const MIN_OVERLAP = 600;
 const BATCH = 6;
@@ -62,8 +63,11 @@ async function matchOne(env: MatchEnv, rec: any): Promise<void> {
     const row: Record<string, any> = { audiotap_id: rec.id, status, ...f };
     const cols = Object.keys(row);
     return env.DB.prepare(
-      `INSERT OR REPLACE INTO recording_lessons (${cols.join(",")}, checked_at)
-       VALUES (${cols.map(() => "?").join(",")}, CURRENT_TIMESTAMP)`
+      `INSERT INTO recording_lessons (${cols.join(",")}, checked_at)
+       VALUES (${cols.map(() => "?").join(",")}, CURRENT_TIMESTAMP)
+       ON CONFLICT(audiotap_id) DO UPDATE SET
+         ${cols.slice(1).map((c) => `${c} = excluded.${c}`).join(", ")}, checked_at = CURRENT_TIMESTAMP
+       WHERE recording_lessons.status != 'manual'`
     ).bind(...cols.map((c) => row[c] ?? null)).run();
   };
 
@@ -126,7 +130,7 @@ export async function matchPendingRecordings(env: MatchEnv): Promise<void> {
        LEFT JOIN recording_lessons l ON l.audiotap_id = a.id
       WHERE a.status != 'skipped'
         AND (l.audiotap_id IS NULL
-             OR (l.status != 'matched'
+             OR (l.status NOT IN ('matched', 'manual')
                  AND l.checked_at < datetime('now', '-6 hours')
                  AND a.created_at > datetime('now', '-3 days')))
       ORDER BY a.id DESC LIMIT ?`

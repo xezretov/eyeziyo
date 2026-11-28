@@ -56,6 +56,7 @@ import {
 import { runSync, SyncScope } from "./hemis-sync";
 import { matchPendingRecordings } from "./schedule-match";
 import { handleAnalyzeRecording, processAnalyses } from "./analyze";
+import { handleDaySchedule, handleSaveRecordingLesson } from "./recording-lesson";
 import { resolveSsoUser } from "./hemis-sso";
 
 export { RecordingSession };
@@ -305,6 +306,16 @@ async function handleRequest(request: Request, env: Env, ctx: ExecutionContext):
         const [admin, aerr] = await requireAdmin(request, env);
         if (aerr) return aerr;
         return handleAnalyzeRecording(request, admin, env, ctx, parseInt(audiotapAnalyzeMatch[1]));
+      }
+
+      const recLessonMatch = path.match(/^\/api\/admin\/audiotap\/recordings\/(\d+)\/(lesson|schedule)$/);
+      if (recLessonMatch && method === (recLessonMatch[2] === "lesson" ? "POST" : "GET")) {
+        const [admin, aerr] = await requireAdmin(request, env);
+        if (aerr) return aerr;
+        const recId = parseInt(recLessonMatch[1]);
+        return recLessonMatch[2] === "lesson"
+          ? handleSaveRecordingLesson(request, admin, env, recId)
+          : handleDaySchedule(request, admin, env, recId);
       }
 
       // ── Lessons ──

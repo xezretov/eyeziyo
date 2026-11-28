@@ -397,6 +397,7 @@ const listSql = (where: string) => `SELECT a.id, a.event_id, a.recording_id, a.s
       a.completeness, a.gap_seconds_total, a.status, a.attempts, a.r2_key, a.error, a.created_at, a.updated_at,
       l.status AS lesson_status, l.pair_name, l.start_time AS lesson_start, l.end_time AS lesson_end,
       l.subject_name, l.employee_name, l.teacher_user_id, l.group_names, l.training_type,
+      l.course_name, l.topic AS lesson_topic,
       j.status AS analysis_status, j.error AS analysis_error, j.cost_usd, j.lesson_id,
       e.overall_score, j.teacher_user_id AS analysis_teacher_id
     FROM audiotap_recordings a LEFT JOIN recording_lessons l ON l.audiotap_id = a.id

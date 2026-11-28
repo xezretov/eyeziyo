@@ -240,10 +240,14 @@ async function pollJob(env: AnalyzeEnv, job: any): Promise<void> {
       "SELECT duration_seconds FROM audiotap_recordings WHERE id = ?"
     ).bind(id).first<any>();
     const ev = parseEvaluation(text, Math.max(1, Math.round((rec?.duration_seconds || 0) / 60)));
+    // course_type — admin panelda "Fan" sifatida ko'rsatiladi.
+    const info = await env.DB.prepare(
+      "SELECT subject_name FROM recording_lessons WHERE audiotap_id = ?"
+    ).bind(id).first<any>();
     const lesson = await env.DB.prepare(
       `INSERT INTO lessons (user_id, group_name, topic, course_type, duration_seconds, transcript, created_at)
-       VALUES (?, ?, ?, '', ?, '', ?) RETURNING id`
-    ).bind(job.teacher_user_id, job.group_name || "", job.topic,
+       VALUES (?, ?, ?, ?, ?, '', ?) RETURNING id`
+    ).bind(job.teacher_user_id, job.group_name || "", job.topic, info?.subject_name || "",
       Math.round(rec?.duration_seconds || 0), job.lesson_at).first<{ id: number }>();
     await env.DB.batch([
       env.DB.prepare(

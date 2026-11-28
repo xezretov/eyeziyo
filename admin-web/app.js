@@ -1648,12 +1648,18 @@ const REC_STATUS = {
 // HEMIS jadvaliga bog'langan dars ma'lumoti (backend: recording_lessons).
 function lessonCell(r) {
   const sub = (t) => `<div style="font-size:11.5px;color:var(--text-faint)">${t}</div>`;
-  if (r.lesson_status === "matched") {
+  // Tahlilga yuborilmagan yozuvning darsini admin qo'lda biriktira/o'zgartira oladi.
+  const editable = !r.analysis_status || r.analysis_status === "failed";
+  const assign = (text) => editable
+    ? `<button class="btn-ghost btn-sm" data-assign="${r.id}" style="padding:2px 6px;font-size:11.5px">${text}</button>` : "";
+  if (r.lesson_status === "matched" || r.lesson_status === "manual") {
+    const time = [r.lesson_start, r.lesson_end].filter(Boolean).join("–");
     return `<strong>${escapeHtml(r.subject_name || "—")}</strong>
-      ${sub(`${escapeHtml(r.employee_name || "—")} · ${escapeHtml(r.pair_name || "")} (${escapeHtml(r.lesson_start || "")}–${escapeHtml(r.lesson_end || "")})`)}
-      ${sub(escapeHtml(r.group_names || ""))}`;
+      ${sub(`${escapeHtml(r.employee_name || "—")}${r.pair_name ? " · " + escapeHtml(r.pair_name) : ""}${time ? ` (${escapeHtml(time)})` : ""}`)}
+      ${sub([r.group_names, r.course_name].filter(Boolean).map(escapeHtml).join(" · "))}
+      ${r.lesson_status === "manual" ? sub("Qo'lda biriktirilgan") : ""}${assign("O'zgartirish")}`;
   }
-  return sub({ no_lesson: "Jadvalda dars yo'q", no_room: "Xona topilmadi" }[r.lesson_status] || "Tekshirilmoqda");
+  return sub({ no_lesson: "Jadvalda dars yo'q", no_room: "Xona topilmadi" }[r.lesson_status] || "Tekshirilmoqda") + assign("+ Dars biriktirish");
 }
 
 // ── Gemini tahlili: faqat admin tasdig'i bilan (backend: audio_analyses) ──
@@ -1671,45 +1677,69 @@ function analysisCell(r) {
 function bindAnalysisButtons(items) {
   document.querySelectorAll("[data-analyze]").forEach(b => b.addEventListener("click", () =>
     openAnalyzeModal(items.find(x => String(x.id) === b.dataset.analyze))));
+  document.querySelectorAll("[data-assign]").forEach(b => b.addEventListener("click", () =>
+    openAnalyzeModal(items.find(x => String(x.id) === b.dataset.assign))));
   document.querySelectorAll("[data-result]").forEach(b => b.addEventListener("click", () =>
     route("recording", { id: parseInt(b.dataset.result) })));
 }
 
 async function openAnalyzeModal(r, done = renderRecordings) {
-  let teachers;
-  try { teachers = await api("/api/admin/teachers"); }
-  catch (e) { toast(e.message, "error"); return; }
+  let teachers, subjects = [];
+  try {
+    [teachers, subjects] = await Promise.all([api("/api/admin/teachers"), api("/api/admin/subjects").catch(() => [])]);
+  } catch (e) { toast(e.message, "error"); return; }
   const label = (t) => `${t.name} (#${t.user_id})`;
   const current = teachers.find(t => t.user_id === r.teacher_user_id);
   const started = new Date(r.started_at || (r.created_at || "").replace(" ", "T") + "Z");
   const localValue = isNaN(started) ? "" : started.toLocaleString("sv-SE").slice(0, 16).replace(" ", "T");
   const minutes = Math.round((r.duration_seconds || 0) / 60);
-  // ~32 token/sek audio (yuqori chegara) + qisqa javob, Batch narxida.
+  // ~32 token/sek audio (yuqori chegara) + javob, Batch narxida.
   const cost = ((r.duration_seconds || 0) * 32 * 0.15 + 3000 * 1.25) / 1e6;
+  const canAnalyze = r.status === "stored";
+  // Jadvaldan tanlangan juftlik (qo'lda kiritilsa bo'sh qoladi).
+  let picked = r.pair_name ? { pair_name: r.pair_name, start_time: r.lesson_start, end_time: r.lesson_end } : {};
 
   const { modal, close } = openModal("analyze-modal", `
     <div class="modal-card modal-form" role="dialog">
       <div class="modal-head">
-        <h3>Darsni tahlil qilish</h3>
+        <h3>Dars ma'lumotlari</h3>
         <button class="modal-close">${I.close}</button>
       </div>
-      <form id="an-form" class="modal-body">
+      <form id="an-form" class="modal-body" style="max-height:75vh;overflow-y:auto">
         <label class="field"><span class="label">Dars vaqti *</span>
           <input type="datetime-local" name="lesson_at" required value="${localValue}">
-          <span class="hint">${escapeHtml(r.source_name || "")} · ${minutes} daqiqa${r.pair_name ? " · " + escapeHtml(r.pair_name) : ""}</span></label>
+          <span class="hint">${escapeHtml(r.source_name || "")} · ${minutes} daqiqa</span></label>
+        <div class="field"><span class="label">HEMIS jadvalidan tanlash</span>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <button type="button" class="btn-secondary btn-sm" id="an-load">Shu kun darslarini ko'rsatish</button>
+            <label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="an-all" style="width:auto"> Barcha xonalar</label>
+          </div>
+          <select id="an-pick" style="display:none;margin-top:8px"></select>
+          <span class="hint" id="an-pick-hint">Jadvalda bo'lmasa — quyida qo'lda yozing.</span></div>
         <label class="field"><span class="label">O'qituvchi *</span>
-          <input type="text" name="teacher" list="an-teachers" required autocomplete="off" placeholder="Ism yozib tanlang" value="${current ? escapeAttr(label(current)) : ""}">
-          <datalist id="an-teachers">${teachers.map(t => `<option value="${escapeAttr(label(t))}"></option>`).join("")}</datalist>
-          ${r.lesson_status === "matched" ? `<span class="hint">HEMIS jadvali bo'yicha: ${escapeHtml(r.employee_name || "")}</span>` : `<span class="hint">Jadvalda dars topilmagan — qo'lda tanlang.</span>`}</label>
-        <label class="field"><span class="label">Fan / mavzu *</span>
-          <input type="text" name="topic" required maxlength="200" value="${escapeAttr(r.subject_name || "")}"></label>
-        <label class="field"><span class="label">Guruhlar</span>
-          <input type="text" name="group_name" maxlength="200" value="${escapeAttr(r.group_names || "")}"></label>
-        <p class="confirm-text">Audio Gemini'ga yuboriladi. Taxminiy xarajat: <b>$${cost.toFixed(3)}</b> gacha. Natija odatda bir necha daqiqada (ko'pi bilan 24 soatda) tayyor bo'ladi. Tasdiqlaysizmi?</p>
+          <input type="text" name="teacher" list="an-teachers" required autocomplete="off" placeholder="Tanlang yoki yangi ism yozing" value="${current ? escapeAttr(label(current)) : ""}">
+          <datalist id="an-teachers">${teachers.map(t => `<option value="${escapeAttr(label(t))}"></option>`).join("")}</datalist></label>
+        <label class="field"><span class="label">Fan *</span>
+          <input type="text" name="subject_name" list="an-subjects" required maxlength="200" autocomplete="off" placeholder="Tanlang yoki yangi fan yozing" value="${escapeAttr(r.subject_name || "")}">
+          <datalist id="an-subjects">${[...new Set(subjects.map(s => (s.name || "").trim()))].map(n => `<option value="${escapeAttr(n)}"></option>`).join("")}</datalist></label>
+        <div class="grid-2">
+          <label class="field"><span class="label">Guruhlar</span>
+            <input type="text" name="group_names" maxlength="600" placeholder="I-101-25, I-102-25" value="${escapeAttr(r.group_names || "")}">
+            <span class="hint">Bir nechta bo'lsa vergul bilan</span></label>
+          <label class="field"><span class="label">Kurs</span>
+            <select name="course_name"><option value="">—</option>${["1-kurs", "2-kurs", "3-kurs", "4-kurs", "5-kurs", "Magistratura"]
+              .map(c => `<option ${r.course_name === c ? "selected" : ""}>${c}</option>`).join("")}</select></label>
+        </div>
+        <label class="field"><span class="label">Mavzu</span>
+          <input type="text" name="topic" maxlength="200" placeholder="Bo'sh qolsa fan nomi olinadi" value="${escapeAttr(r.lesson_topic || "")}"></label>
+        <p class="confirm-text">${canAnalyze
+          ? `<b>Saqlash</b> — bepul, faqat darsni biriktiradi. <b>Tahlil qilish</b> — audio Gemini'ga yuboriladi, taxminiy xarajat <b>$${cost.toFixed(3)}</b> gacha.`
+          : "Audio hali saqlanmagan — hozircha faqat darsni biriktirish mumkin."}</p>
         <div class="error" id="an-error"></div>
         <div class="modal-actions">
           <button type="button" class="btn-secondary" id="an-cancel">Bekor qilish</button>
-          <button type="submit" class="btn-primary">Tasdiqlayman</button>
+          <button type="submit" class="btn-secondary" value="save">Saqlash</button>
+          ${canAnalyze ? `<button type="submit" class="btn-primary" value="analyze">Tasdiqlab tahlil qilish</button>` : ""}
         </div>
       </form>
     </div>
@@ -1718,23 +1748,70 @@ async function openAnalyzeModal(r, done = renderRecordings) {
   modal.querySelector("#an-cancel").addEventListener("click", close);
   const form = modal.querySelector("#an-form");
   const errorEl = modal.querySelector("#an-error");
+  const showError = (m) => { errorEl.textContent = m; errorEl.classList.add("show"); errorEl.scrollIntoView({ block: "nearest" }); };
+
+  const pick = modal.querySelector("#an-pick");
+  const hint = modal.querySelector("#an-pick-hint");
+  let lessons = [];
+  modal.querySelector("#an-load").addEventListener("click", async (e) => {
+    const date = form.lesson_at.value.slice(0, 10);
+    if (!date) return showError("Avval dars sanasini kiriting");
+    e.target.disabled = true; hint.textContent = "Yuklanmoqda...";
+    try {
+      const all = modal.querySelector("#an-all").checked ? "&all=1" : "";
+      const d = await api(`/api/admin/audiotap/recordings/${r.id}/schedule?date=${date}${all}`);
+      lessons = d.lessons || [];
+      pick.style.display = lessons.length ? "" : "none";
+      pick.innerHTML = `<option value="">— darsni tanlang —</option>` + lessons.map((l, i) =>
+        `<option value="${i}">${escapeHtml(`${l.start_time} · ${l.room} · ${l.subject_name} · ${l.teacher_name} · ${l.group_names}`)}</option>`).join("");
+      hint.textContent = lessons.length ? `${lessons.length} ta dars topildi` : (d.detail || "Shu kunda dars topilmadi — qo'lda yozing.");
+    } catch (ex) { hint.textContent = ex.message; }
+    e.target.disabled = false;
+  });
+  pick.addEventListener("change", () => {
+    const l = lessons[pick.value];
+    if (!l) return;
+    const t = teachers.find(x => x.user_id === l.teacher_user_id);
+    form.teacher.value = t ? label(t) : l.teacher_name;
+    form.subject_name.value = l.subject_name;
+    form.group_names.value = l.group_names;
+    form.lesson_at.value = `${form.lesson_at.value.slice(0, 10)}T${l.start_time}`;
+    picked = { pair_name: l.pair_name, start_time: l.start_time, end_time: l.end_time };
+  });
+  form.lesson_at.addEventListener("input", () => { picked = {}; });
+
+  // Yangi o'qituvchi yaratishdan oldin bir marta so'raladi (imlo xatosidan himoya).
+  let confirmedNew = "";
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     errorEl.classList.remove("show");
+    const analyze = e.submitter?.value === "analyze";
     const f = new FormData(form);
-    const teacher = teachers.find(t => label(t) === f.get("teacher"));
-    if (!teacher) { errorEl.textContent = "O'qituvchini ro'yxatdan tanlang"; errorEl.classList.add("show"); return; }
-    const btn = form.querySelector("[type=submit]");
-    btn.disabled = true;
+    const typed = String(f.get("teacher")).trim();
+    const teacher = teachers.find(t => label(t) === typed);
+    if (!teacher && confirmedNew !== typed && !teachers.some(t => (t.name || "").toLowerCase() === typed.toLowerCase())) {
+      confirmedNew = typed;
+      return showError(`"${typed}" ro'yxatda yo'q — yangi o'qituvchi sifatida qo'shiladi. Tasdiqlash uchun tugmani yana bosing.`);
+    }
+    const buttons = form.querySelectorAll("[type=submit]");
+    buttons.forEach(b => b.disabled = true);
+    const lessonAt = new Date(f.get("lesson_at")).toISOString();
     try {
-      await api(`/api/admin/audiotap/recordings/${r.id}/analyze`, { method: "POST", body: JSON.stringify({
-        confirm: true, teacher_user_id: teacher.user_id, topic: f.get("topic"),
-        group_name: f.get("group_name"), lesson_at: new Date(f.get("lesson_at")).toISOString(),
+      const saved = await api(`/api/admin/audiotap/recordings/${r.id}/lesson`, { method: "POST", body: JSON.stringify({
+        teacher_user_id: teacher?.user_id, teacher_name: teacher ? undefined : typed,
+        subject_name: f.get("subject_name"), group_names: f.get("group_names"),
+        course_name: f.get("course_name"), topic: f.get("topic"), lesson_at: lessonAt, ...picked,
       }) });
+      if (analyze) {
+        await api(`/api/admin/audiotap/recordings/${r.id}/analyze`, { method: "POST", body: JSON.stringify({
+          confirm: true, teacher_user_id: saved.teacher_user_id,
+          topic: f.get("topic") || f.get("subject_name"), group_name: f.get("group_names"), lesson_at: lessonAt,
+        }) });
+      }
       close();
-      toast("Tahlilga yuborildi", "success");
+      toast(analyze ? "Tahlilga yuborildi" : "Dars biriktirildi", "success");
       done();
-    } catch (ex) { errorEl.textContent = ex.message; errorEl.classList.add("show"); btn.disabled = false; }
+    } catch (ex) { showError(ex.message); buttons.forEach(b => b.disabled = false); }
   });
 }
 
@@ -1822,6 +1899,7 @@ async function renderRecordingDetail(id) {
       <div class="page-actions">
         ${r.status === "stored" ? `<button class="btn-secondary btn-sm" id="d-play">▶ Tinglash</button>` : ""}
         ${r.status === "stored" && (!st || st === "failed") ? `<button class="btn-primary btn-sm" id="d-analyze">Tahlil qilish</button>` : ""}
+        ${!st || st === "failed" ? `<button class="btn-secondary btn-sm" id="d-assign">Dars biriktirish</button>` : ""}
         <button class="btn-secondary btn-sm" id="d-refresh">${I.refresh} Yangilash</button>
       </div>
     </div>
@@ -1845,6 +1923,7 @@ async function renderRecordingDetail(id) {
   `);
 
   document.getElementById("d-refresh").addEventListener("click", () => renderRecordingDetail(id));
+  document.getElementById("d-assign")?.addEventListener("click", () => openAnalyzeModal(r, () => renderRecordingDetail(id)));
   document.getElementById("d-analyze")?.addEventListener("click", () => openAnalyzeModal(r, () => renderRecordingDetail(id)));
   const play = document.getElementById("d-play");
   play?.addEventListener("click", async () => {
