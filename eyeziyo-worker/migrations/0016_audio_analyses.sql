@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS audio_analyses (
   output_tokens INTEGER DEFAULT 0,
   cost_usd REAL DEFAULT 0,
   error TEXT DEFAULT '',
+  timeline TEXT DEFAULT '',           -- JSON: dars bosqichlari, video ulushi
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
