@@ -4,14 +4,13 @@
  * Xarajatni kamaytirish:
  *  - Batch API (standart narxning 50%), natija odatda bir necha daqiqada, ko'pi bilan 24 soatda;
  *  - audio to'g'ridan-to'g'ri baholanadi, to'liq transkript so'ralmaydi (chiqish tokeni eng qimmati);
- *  - bitta yozuv bir marta tahlil qilinadi (xatodan keyingina qayta), kunlik limit bor.
+ *  - bitta yozuv bir marta tahlil qilinadi (xatodan keyingina qayta).
  */
 
 interface AnalyzeEnv {
   DB: D1Database;
   AUDIO_BUCKET?: R2Bucket;
   GEMINI_API_KEY: string;
-  MAX_ANALYSES_PER_DAY?: string;
 }
 
 const API = "https://generativelanguage.googleapis.com";
@@ -278,7 +277,7 @@ export async function processAnalyses(env: AnalyzeEnv): Promise<void> {
   const rows = await env.DB.prepare(
     `SELECT * FROM audio_analyses
       WHERE status = 'submitted' OR (status = 'queued' AND updated_at < datetime('now', '-2 minutes'))
-      ORDER BY updated_at LIMIT 8`
+      ORDER BY updated_at LIMIT 30`
   ).all<any>();
   for (const job of rows.results || []) {
     try {
@@ -318,14 +317,6 @@ export async function handleAnalyzeRecording(
   ).bind(id).first<any>();
   if (!rec) return json({ detail: "Yozuv topilmadi" }, 404);
   if (rec.status !== "stored") return json({ detail: "Audio hali saqlanmagan" }, 409);
-
-  const limit = parseInt(env.MAX_ANALYSES_PER_DAY || "20", 10);
-  const today = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM audio_analyses WHERE updated_at >= date('now') AND status != 'failed'"
-  ).first<{ n: number }>();
-  if ((today?.n || 0) >= limit) {
-    return json({ detail: `Kunlik tahlil limiti (${limit}) tugadi` }, 429);
-  }
 
   // Mavjud ish faqat 'failed' bo'lsa qayta ochiladi.
   const r = await env.DB.prepare(

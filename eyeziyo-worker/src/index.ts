@@ -77,7 +77,6 @@ interface Env {
   AUDIOTAP_WEBHOOK_SECRET?: string;
   TARGET_PROFILE?: string;
   MAX_INGEST_MB?: string;
-  MAX_ANALYSES_PER_DAY?: string;
 }
 
 // ── CORS ──
