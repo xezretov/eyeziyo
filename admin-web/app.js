@@ -1654,6 +1654,88 @@ function lessonCell(r) {
   return sub({ no_lesson: "Jadvalda dars yo'q", no_room: "Xona topilmadi" }[r.lesson_status] || "Tekshirilmoqda");
 }
 
+// ── Gemini tahlili: faqat admin tasdig'i bilan (backend: audio_analyses) ──
+function analysisCell(r) {
+  if (r.status !== "stored") return "";
+  const st = r.analysis_status;
+  if (st === "done") {
+    return `<button class="btn-secondary btn-sm" data-result="${r.analysis_teacher_id}" title="Xarajat: $${(r.cost_usd || 0).toFixed(3)}">Baho: ${r.overall_score ?? "—"}/100</button>`;
+  }
+  if (st && st !== "failed") return `<span class="tag">Tahlil qilinmoqda…</span>`;
+  return `<button class="btn-secondary btn-sm" data-analyze="${r.id}">Tahlil qilish</button>
+    ${st === "failed" ? `<div style="font-size:11px;color:var(--danger)" title="${escapeAttr(r.analysis_error || "")}">Tahlil xatosi</div>` : ""}`;
+}
+
+function bindAnalysisButtons(items) {
+  document.querySelectorAll("[data-analyze]").forEach(b => b.addEventListener("click", () =>
+    openAnalyzeModal(items.find(x => String(x.id) === b.dataset.analyze))));
+  document.querySelectorAll("[data-result]").forEach(b => b.addEventListener("click", () =>
+    route("teacher", { id: parseInt(b.dataset.result) })));
+}
+
+async function openAnalyzeModal(r) {
+  let teachers;
+  try { teachers = await api("/api/admin/teachers"); }
+  catch (e) { toast(e.message, "error"); return; }
+  const label = (t) => `${t.name} (#${t.user_id})`;
+  const current = teachers.find(t => t.user_id === r.teacher_user_id);
+  const started = new Date(r.started_at || (r.created_at || "").replace(" ", "T") + "Z");
+  const localValue = isNaN(started) ? "" : started.toLocaleString("sv-SE").slice(0, 16).replace(" ", "T");
+  const minutes = Math.round((r.duration_seconds || 0) / 60);
+  // ~32 token/sek audio (yuqori chegara) + qisqa javob, Batch narxida.
+  const cost = ((r.duration_seconds || 0) * 32 * 0.15 + 3000 * 1.25) / 1e6;
+
+  const { modal, close } = openModal("analyze-modal", `
+    <div class="modal-card modal-form" role="dialog">
+      <div class="modal-head">
+        <h3>Darsni tahlil qilish</h3>
+        <button class="modal-close">${I.close}</button>
+      </div>
+      <form id="an-form" class="modal-body">
+        <label class="field"><span class="label">Dars vaqti *</span>
+          <input type="datetime-local" name="lesson_at" required value="${localValue}">
+          <span class="hint">${escapeHtml(r.source_name || "")} · ${minutes} daqiqa${r.pair_name ? " · " + escapeHtml(r.pair_name) : ""}</span></label>
+        <label class="field"><span class="label">O'qituvchi *</span>
+          <input type="text" name="teacher" list="an-teachers" required autocomplete="off" placeholder="Ism yozib tanlang" value="${current ? escapeAttr(label(current)) : ""}">
+          <datalist id="an-teachers">${teachers.map(t => `<option value="${escapeAttr(label(t))}"></option>`).join("")}</datalist>
+          ${r.lesson_status === "matched" ? `<span class="hint">HEMIS jadvali bo'yicha: ${escapeHtml(r.employee_name || "")}</span>` : `<span class="hint">Jadvalda dars topilmagan — qo'lda tanlang.</span>`}</label>
+        <label class="field"><span class="label">Fan / mavzu *</span>
+          <input type="text" name="topic" required maxlength="200" value="${escapeAttr(r.subject_name || "")}"></label>
+        <label class="field"><span class="label">Guruhlar</span>
+          <input type="text" name="group_name" maxlength="200" value="${escapeAttr(r.group_names || "")}"></label>
+        <p class="confirm-text">Audio Gemini'ga yuboriladi. Taxminiy xarajat: <b>$${cost.toFixed(3)}</b> gacha. Natija odatda bir necha daqiqada (ko'pi bilan 24 soatda) tayyor bo'ladi. Tasdiqlaysizmi?</p>
+        <div class="error" id="an-error"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" id="an-cancel">Bekor qilish</button>
+          <button type="submit" class="btn-primary">Tasdiqlayman</button>
+        </div>
+      </form>
+    </div>
+  `);
+  modal.querySelector(".modal-close").addEventListener("click", close);
+  modal.querySelector("#an-cancel").addEventListener("click", close);
+  const form = modal.querySelector("#an-form");
+  const errorEl = modal.querySelector("#an-error");
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errorEl.classList.remove("show");
+    const f = new FormData(form);
+    const teacher = teachers.find(t => label(t) === f.get("teacher"));
+    if (!teacher) { errorEl.textContent = "O'qituvchini ro'yxatdan tanlang"; errorEl.classList.add("show"); return; }
+    const btn = form.querySelector("[type=submit]");
+    btn.disabled = true;
+    try {
+      await api(`/api/admin/audiotap/recordings/${r.id}/analyze`, { method: "POST", body: JSON.stringify({
+        confirm: true, teacher_user_id: teacher.user_id, topic: f.get("topic"),
+        group_name: f.get("group_name"), lesson_at: new Date(f.get("lesson_at")).toISOString(),
+      }) });
+      close();
+      toast("Tahlilga yuborildi", "success");
+      renderRecordings();
+    } catch (ex) { errorEl.textContent = ex.message; errorEl.classList.add("show"); btn.disabled = false; }
+  });
+}
+
 async function renderRecordings() {
   releaseAudioUrl();
   setBreadcrumbs([{ label: "Dashboard", route: "dashboard" }, { label: "Yozuvlar" }]);
@@ -1768,6 +1850,7 @@ async function renderRecordings() {
                         ` : `
                           <button class="btn-secondary btn-sm" data-retry="${r.id}" title="Qayta yuklash">${I.refresh}</button>
                         `}
+                        ${analysisCell(r)}
                       </div>
                     </td>
                   </tr>
@@ -1787,6 +1870,7 @@ async function renderRecordings() {
     });
 
     const byId = new Map(items.map(x => [String(x.id), x]));
+    bindAnalysisButtons(items);
     document.querySelectorAll("#rec-body [data-play]").forEach(b => {
       b.addEventListener("click", () => playRecording(b.dataset.play, byId.get(b.dataset.play), b));
     });

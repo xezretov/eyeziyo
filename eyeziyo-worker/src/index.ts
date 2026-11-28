@@ -55,6 +55,7 @@ import {
 } from "./audiotap";
 import { runSync, SyncScope } from "./hemis-sync";
 import { matchPendingRecordings } from "./schedule-match";
+import { handleAnalyzeRecording, processAnalyses } from "./analyze";
 import { resolveSsoUser } from "./hemis-sso";
 
 export { RecordingSession };
@@ -75,6 +76,7 @@ interface Env {
   AUDIOTAP_WEBHOOK_SECRET?: string;
   TARGET_PROFILE?: string;
   MAX_INGEST_MB?: string;
+  MAX_ANALYSES_PER_DAY?: string;
 }
 
 // ── CORS ──
@@ -290,6 +292,13 @@ async function handleRequest(request: Request, env: Env, ctx: ExecutionContext):
         const [, aerr] = await requireAdmin(request, env);
         if (aerr) return aerr;
         return handleAudiotapRetry(env, ctx, parseInt(audiotapRetryMatch[1]));
+      }
+
+      const audiotapAnalyzeMatch = path.match(/^\/api\/admin\/audiotap\/recordings\/(\d+)\/analyze$/);
+      if (audiotapAnalyzeMatch && method === "POST") {
+        const [admin, aerr] = await requireAdmin(request, env);
+        if (aerr) return aerr;
+        return handleAnalyzeRecording(request, admin, env, ctx, parseInt(audiotapAnalyzeMatch[1]));
       }
 
       // ── Lessons ──
@@ -715,6 +724,9 @@ export default {
     );
     ctx.waitUntil(
       matchPendingRecordings(env).catch((e) => console.error("Jadval cron xatosi:", e?.message || e))
+    );
+    ctx.waitUntil(
+      processAnalyses(env).catch((e) => console.error("Tahlil cron xatosi:", e?.message || e))
     );
   },
 };

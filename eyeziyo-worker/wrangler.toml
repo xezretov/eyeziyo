@@ -17,6 +17,8 @@ AUDIOTAP_BASE_URL = "https://ipu-server.taila38ca0.ts.net/api"
 TARGET_PROFILE = "speech"
 # Shu hajmdan katta fayl Worker xotirasiga sig'maydi (limit 128MB).
 MAX_INGEST_MB = "90"
+# Kuniga ko'pi bilan nechta Gemini tahlili tasdiqlanishi mumkin (xarajat himoyasi).
+MAX_ANALYSES_PER_DAY = "20"
 
 # Secrets — set via `wrangler secret put <NAME>`
 #   wrangler secret put AUDIOTAP_WEBHOOK_SECRET  (audiotap webhook target'dagi secret bilan bir xil; MAJBURIY)

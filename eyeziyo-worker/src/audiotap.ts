@@ -403,8 +403,12 @@ export async function handleAudiotapList(request: Request, env: AudiotapEnv): Pr
       a.profile, a.codec, a.container, a.size_bytes, a.duration_seconds, a.started_at, a.finalized_at,
       a.completeness, a.gap_seconds_total, a.status, a.attempts, a.r2_key, a.error, a.created_at, a.updated_at,
       l.status AS lesson_status, l.pair_name, l.start_time AS lesson_start, l.end_time AS lesson_end,
-      l.subject_name, l.employee_name, l.teacher_user_id, l.group_names, l.training_type
+      l.subject_name, l.employee_name, l.teacher_user_id, l.group_names, l.training_type,
+      j.status AS analysis_status, j.error AS analysis_error, j.cost_usd, j.lesson_id,
+      e.overall_score, j.teacher_user_id AS analysis_teacher_id
     FROM audiotap_recordings a LEFT JOIN recording_lessons l ON l.audiotap_id = a.id
+      LEFT JOIN audio_analyses j ON j.audiotap_id = a.id
+      LEFT JOIN evaluations e ON e.lesson_id = j.lesson_id
     ${where} ORDER BY a.created_at DESC LIMIT ?`;
   const rows = status
     ? await env.DB.prepare(sql("WHERE a.status = ?")).bind(status, limit).all()
